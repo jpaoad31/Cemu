@@ -169,6 +169,15 @@ main window.
 | `Move X+` `X-` `Y+` `Y-` | relative motion (1 = the image width in half a second); `` `Mouse:Move X+` & `Mouse:Right` `` = only while dragging |
 | `Trackpad Pressure` | (no window variants) the click's force on a Force Touch trackpad, 0..1; 0 when not clicking. macOS: a local NSEvent monitor (`wxgui/helpers/MacPressure.mm`) asks for `NSPressureBehaviorPrimaryGeneric` at each mouse down (one stage, no force-click detent; a stage-2 event reads 1). Not verified on hardware. 0 on other OSes. E.g. the board's Load `` 1 + 0.32 * `Trackpad Pressure` `` |
 
+**Cursor inputs follow the hover position, no button needed** (like Dolphin's cursor inputs). On macOS
+they used to move only while a button was held: the renderer's `MetalView` (Metal and MoltenVK) covers the
+canvas, and wxWidgets drops a `mouseMoved:` unless the hit view is its own view (drags aren't filtered).
+`MetalView` now returns nil from `hitTest:` (test: `Cafe/HW/Latte/Renderer/MetalViewHitTest.mm`). When the
+cursor leaves the window the inputs **keep the last position** (clamped to the image edge), as Dolphin
+does; the Wii Remote pointer's auto-hide handles its own case. A touch is still its own binding (GamePad
+Touch = `GamePad Cursor` + `GamePad Mouse Left`). For click-to-lean, write the button into the binding:
+`` `TV Cursor X+` * `TV Mouse Left` ``.
+
 Only buttons and the wheel are "pressed", so **Detect** catches clicks and the wheel, not moves. While the
 input settings window is open (it is modal: the game windows get no events), any click in it counts as the
 no-prefix buttons and its wheel as the wheel, so Detect works there; a click in the window binds `Left`.

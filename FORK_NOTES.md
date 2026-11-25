@@ -247,6 +247,8 @@ device pointer when a device drops out (9ea9be7).
   Rock) with shapes from the game's detectors (`~/temp/wii-fit-u/board/BOARD_INPUT_AUDIT.md`), added on top of
   the bindings; a Keyboard/Mouse "Trackpad Pressure" input (macOS Force Touch, unverified on hardware). Real
   board unchanged. The first version's guessed presets (lighter/heavier/jump/bob) were removed.
+  Also: the mouse cursor inputs now follow hover on macOS (they moved only while a button was held: the
+  renderer's MetalView took the hit test and wx drops moves for other views; INPUT_REWORK.md "Mouse").
 
 - **Virtual Wii Fit Meter** (branch `fit-meter`, committed, not yet tested in the game; see `FIT_METER.md`): HLE of
   `nsysccr.CCRCDCPerIrdaControl` + `vpadbase.VPADBASEIsInit/GetIRCStatus/ClearIRCEvent` (the GamePad's IR port,

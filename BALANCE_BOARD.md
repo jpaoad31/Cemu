@@ -136,6 +136,9 @@ Space is free. None of these keys is in the GamePad or Wii Remote keyboard prese
 
 **Trackpad Pressure** (Keyboard/Mouse input, see INPUT_REWORK.md): usable in any binding.
 
+**The cursor balance follows the mouse without a click** (fixed on macOS; it held the last position
+between clicks). Leaving the window keeps the last position. Click-to-lean: `` `TV Cursor X+` * `TV Mouse Left` ``.
+
 Profiles: Load 120, offset 121, gestures 130–141 in `<bindings>`; Load/offset aren't written to the old
 `<mappings>`. Old profiles have none of them: unchanged behaviour. Code: `input/emulated/BoardGestures.*`
 (engine, Compose), `BoardLoad.h` (ids), `BalanceBoardMath::LoadedWeight`/`EmulatedSensorsRaw`,
