@@ -91,42 +91,62 @@ The app is `bin/Cemu_release.app`.
    every change of on/off the board, and the first `WBCGetTGCWeight` results. The log is
    `~/Library/Application Support/Cemu/log.txt`. (Input API logging is very verbose.)
 
-## Bindable weight (branch `board-weight`)
+## Bindable weight and Gestures (branch `board-weight`)
 
-The emulated board's total weight can change while you play (bobbing, jumping). A **Weight** group on
-the board tab has two analogue controls with binding expressions (INPUT_REWORK.md "Expressions"),
-evaluated at every board read:
+Shapes and timings come from the game's code: `~/temp/wii-fit-u/board/BOARD_INPUT_AUDIT.md` (the
+detectors, thresholds and the re-weighs). All in 60 Hz frames: the game reads the board once a frame.
 
-- **Load (x weight)**: a multiplier on the Weight setting. **Unbound = 1** (full weight, as before).
-- **Load offset (kg)**: kilograms added. Unbound = 0.
-- Total on the board = clamp(Weight x Load + offset, 0, 250 kg); **Step off** still gives 0. The
-  centre of balance is unchanged (the load cells scale together). A binding that doesn't parse counts
-  as unbound. Real boards ignore both.
+**Weight group** (emulated board only; real boards ignore it):
+- **Load (x weight)**: an expression, a multiplier on the Weight setting. **Unbound = exactly 1.**
+- **Load offset (kg)**: an expression, added. Unbound = 0.
+- E.g. `` 1 + 0.32 * `Trackpad Pressure` ``, or for Water Gun (a resting foot, pressing fires)
+  `` 0.1 + 0.5 * `Trackpad Pressure` ``. Clicking a field opens the expression editor.
+- **Don't press (pressure, Squat, Jump...) during weigh-ins**: most games call a re-weigh at their start
+  or between turns (60 frames within 0.3 kg) and keep that weight as the body weight for every later
+  ratio. The board can't tell when the game weighs, so this is the user's job. Idle is exactly 1.0.
 
-Examples: `` 1 - 0.4 * `Space` `` (hold Space: 60%), `` 1 - 0.4 * `Space` + 0.5 * `B` `` (B: a landing,
-150%), `` 1 - `J` ``. Clicking a Weight field opens the expression editor (a single detected key would
-mean "full weight only while pressed"). **Presets** (buttons in the group; each writes a term into Load,
-added to "1" or to the current Load):
+**Gestures group**: bindable buttons playing the movements the detectors look for.
 
-| button | term (input and N chosen in the dialog, or Detect) |
-|---|---|
-| Hold: lighter by N% | `` - 0.4 * `Space` `` |
-| Hold: heavier by N% | `` + 0.5 * `B` `` |
-| Jump | `` - pulse(`U`, 0.3) + 0.5 * (pulse(`U`, 0.45) - pulse(`U`, 0.3)) ``: 0 for 0.3 s after the press, then 150% for 0.15 s, then back |
-| Bob while held | `` - 0.4 * `B` * abs(2 * timer(0.667) - 1) ``: 60..100% at 1.5 Hz (a triangle) while held |
+| gesture | shape | made for |
+|---|---|---|
+| Jump (tap) | Load 1.8 for 6 f, 0.4 for 8 f, back to 1 over 4 f; never near 0 | Trampoline (>1.35 then <0.85), Ski Jump (4f ≥ 1.4, no foul), Obstacle (4f/avg > 1.5, no quit), Climbing/Diving (>1.6), Dance (>1.1) |
+| Squat (tap/hold) | down at 0.06/f to 0.6 and stay; release: up at 0.06/f to 1.15, settle at 0.03/f | tap: Kung Fu knee bend; hold: Dance (<0.7), N-Back/Heading (0.5–0.8) |
+| Bob (hold) | every 1/1.5 s: down at 0.08/f to 0.6, up at 0.08/f to 1.16, 3 f there, back at 0.04/f; the cycle in progress finishes | Kung Fu bend each cycle, Dance >1.1, Island Flyer dips |
+| Left / Right foot (hold) | one: Load 0.5, centre of balance on that foot; both: full, centred; neither (after a foot key): off the board, for up to 2 s, then standing again | Basic/Free Step poses, Boxing, walking |
+| Lift (with one foot) | all the weight on the held foot (Load 1) | Step knee up, one-leg poses |
+| March / Sprint (hold) | centre of balance ±0.45 (balanceWeight; game ±0.74) alternating, left first, 24 / 11 f per step, 2 f edges | Obstacle running, Island Cycling (sprint < 13 f), walking test, Climbing |
+| Circle CW / CCW (hold) | centre of balance on a circle of radius 0.6 (game units), 2 rev/s (12°/f), from the front | Hula Hoop |
+| Sit (toggle) | Load 0.8 | Luge start gate (0.1–0.9), Regatta |
+| Rock (hold) | sitting, Load 0.7..0.95 at 1 Hz; centre of balance 0.1 back during each push | Luge push-off (0.05 behind its average) |
 
-The dialog notes when the input is already bound to another board control (e.g. Space = Step off (hold)).
-**Live:** the Options column has a **Load** bar (0..200%) with "60% = 36.0 kg" (the total now).
-**Keyboard/Mouse defaults** (Default bindings, preset *Emulated: Keyboard/Mouse*): Load =
-`` 1 - 0.4 * `Space` `` + jump on **U** + bob on **B**; none of these is in another keyboard preset
-(GamePad uses IJKL, the Wii Remote X Z 1 2 = - H C Shift R, the board P O).
+**Combination rule.** Transients (Jump, Squat, Bob) add their deviation from 1 to the Load binding; the
+posture (feet, Sit, Rock) then scales it: `Load = (Load binding + Σ(value − 1)) × posture`. The
+centre-of-balance offsets (feet, March/Sprint, Circle, Rock) are added to the Balance bindings' centre of
+balance in board units ((R−L)/W) and clamped to the board, so the mouse still steers while marching.
+Total = clamp(Weight × Load + offset, 0, 250 kg); Step off still gives 0. With no gesture active the
+result is exactly the bindings (Load 1, the mouse's centre of balance).
 
-Profiles: ids 120 (Load) and 121 (offset) in `<bindings>` like other controls; not written to the old
-`<mappings>`. Old profiles have no Load: full weight. Code: `input/emulated/BoardLoad.*` (ids, presets),
-`BalanceBoardMath::LoadedWeight`/`EmulatedSensorsRaw`, `BalanceBoardController::get_load`/`get_total_weight`,
-`EmulatedController::get_bound_value`, the panel's Weight group. Tests: `test_board_load` in
-`InputExpressionTest.cpp` (constants and arithmetic, clamping, jump and bob over time via
-`InputExpr::set_test_time`, load cells: total and centre of balance, step off, profile round trip).
+**Live:** the Options column shows the combined **Load** (bar 0..200%, "100% = 60.0 kg"); the Gestures
+group shows "Active: March + Jump"; the balance box shows the combined centre of balance.
+
+**Keys.** Default bindings leave Weight and Gestures unbound. The *Emulated: Keyboard/Mouse* preset binds
+U Jump, N Squat, B Bob, T March, Y Sprint, 7/8 Left/Right foot, 9 Lift, 0 Circle (clockwise), 4 Sit,
+5 Rock (Circle counter-clockwise unbound); P power and O step off stay, Step off (hold) stays unbound so
+Space is free. None of these keys is in the GamePad or Wii Remote keyboard presets.
+
+**Trackpad Pressure** (Keyboard/Mouse input, see INPUT_REWORK.md): usable in any binding.
+
+Profiles: Load 120, offset 121, gestures 130–141 in `<bindings>`; Load/offset aren't written to the old
+`<mappings>`. Old profiles have none of them: unchanged behaviour. Code: `input/emulated/BoardGestures.*`
+(engine, Compose), `BoardLoad.h` (ids), `BalanceBoardMath::LoadedWeight`/`EmulatedSensorsRaw`,
+`BalanceBoardController::get_emulated_state`, `EmulatedController::get_bound_value`, the panel.
+
+Tests (`InputExpressionTest.cpp` `test_board_load`, `test_board_gestures`): each gesture at 60 Hz
+through the real load-cell path with the game's 4-frame smoothing, checked against the game's own
+conditions (Trampoline load-then-unload within 60 f and its air warning, Ski Jump take-off and foul,
+Obstacle jump and quit, Climbing, Dance, Kung Fu's bend, Step poses, Obstacle and Island Cycling step
+periods, Hula's turn rate and radius, Luge's start gate and push, the re-weigh after idle); negative
+controls (standing, the earlier guessed jump and bob fail); the combination rule; profile round trip.
 
 ## What was verified
 

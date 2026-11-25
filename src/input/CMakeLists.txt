@@ -61,8 +61,9 @@ add_library(CemuInput
 	emulated/BalanceBoardController.h
 	emulated/BalanceBoardMath.cpp
 	emulated/BalanceBoardMath.h
-	emulated/BoardLoad.cpp
 	emulated/BoardLoad.h
+	emulated/BoardGestures.cpp
+	emulated/BoardGestures.h
 	emulated/WiimoteSpeakerCodec.cpp
 	emulated/WiimoteSpeakerCodec.h
 	emulated/WiimoteSpeaker.cpp

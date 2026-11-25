@@ -15,6 +15,8 @@
 //   cursor    Cursor X, Cursor Y: absolute position over the window's image, -1..1, Y down;
 //             Cursor X+/X-/Y+/Y-: the half axes, 0..1
 //   motion    Move X+/X-/Y+/Y-: relative motion (speed; 1 = the image's width in half a second)
+//   pressure  Trackpad Pressure (no prefix only): the click's force on a Force Touch trackpad, 0..1,
+//             0 when not clicking (macOS; 0 elsewhere)
 // Only buttons and the wheel are "pressed" (Detect catches clicks and the wheel, not moves).
 //
 // Two numberings: the mouse's own ids (Id(): window * 32 + input; MouseState uses them) and the
@@ -57,6 +59,8 @@ namespace MouseInputs
 		kMoveXN,
 		kMoveYP,
 		kMoveYN,
+		// trackpad click force (macOS Force Touch), 0..1; one input, no window variants
+		kPressure,
 		kInputCount,
 	};
 
@@ -66,7 +70,7 @@ namespace MouseInputs
 	constexpr uint64_t Id(Window window, Input input) { return (uint64_t)window * kWindowStride + (uint64_t)input; }
 	constexpr Window WindowOf(uint64_t id) { return (Window)(id / kWindowStride); }
 	constexpr Input InputOf(uint64_t id) { return (Input)(id % kWindowStride); }
-	constexpr bool IsValid(uint64_t id) { return id / kWindowStride < kWindowCount && id % kWindowStride < kInputCount; }
+	constexpr bool IsValid(uint64_t id) { return id / kWindowStride < kWindowCount && id % kWindowStride < kInputCount && (id % kWindowStride != kPressure || id / kWindowStride == kAny); }
 	constexpr bool IsButton(uint64_t id) { return IsValid(id) && InputOf(id) < kButtonCount; }
 	constexpr bool IsWheel(uint64_t id) { return IsValid(id) && (InputOf(id) == kWheelUp || InputOf(id) == kWheelDown); }
 	// can be pressed (buttons, wheel); the rest are analogue
@@ -77,7 +81,7 @@ namespace MouseInputs
 		constexpr std::string_view kNames[kInputCount] = {
 			"Left", "Right", "Middle", "Back", "Forward", "Wheel Up", "Wheel Down",
 			"Cursor X", "Cursor Y", "Cursor X+", "Cursor X-", "Cursor Y+", "Cursor Y-",
-			"Move X+", "Move X-", "Move Y+", "Move Y-",
+			"Move X+", "Move X-", "Move Y+", "Move Y-", "Trackpad Pressure",
 		};
 		return input < kInputCount ? kNames[input] : std::string_view{};
 	}
@@ -135,7 +139,10 @@ namespace MouseInputs
 		for (uint64_t w : {kTV, kGamePad, kAny})
 		{
 			for (uint64_t i = 0; i < kInputCount; ++i)
-				ids.push_back(Id((Window)w, (Input)i));
+			{
+				if (IsValid(Id((Window)w, (Input)i)))
+					ids.push_back(Id((Window)w, (Input)i));
+			}
 		}
 		return ids;
 	}
@@ -153,7 +160,7 @@ namespace MouseInputs
 		constexpr std::string_view kNames[kInputCount] = {
 			"Mouse Left", "Mouse Right", "Mouse Middle", "Mouse Back", "Mouse Forward", "Wheel Up", "Wheel Down",
 			"Cursor X", "Cursor Y", "Cursor X+", "Cursor X-", "Cursor Y+", "Cursor Y-",
-			"Move X+", "Move X-", "Move Y+", "Move Y-",
+			"Move X+", "Move X-", "Move Y+", "Move Y-", "Trackpad Pressure",
 		};
 		return input < kInputCount ? kNames[input] : std::string_view{};
 	}

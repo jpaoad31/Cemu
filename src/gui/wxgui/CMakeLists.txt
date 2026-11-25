@@ -187,6 +187,9 @@ if(APPLE)
 	# test helper: window snapshots for CEMU_TEST_INPUT_SETTINGS_SHOT
 	target_sources(CemuWxGui PRIVATE helpers/MacSnapshot.mm)
 	set_source_files_properties(helpers/MacSnapshot.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_FLAGS "-fobjc-arc")
+	# the Keyboard/Mouse device's Trackpad Pressure input
+	target_sources(CemuWxGui PRIVATE helpers/MacPressure.mm)
+	set_source_files_properties(helpers/MacPressure.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 if(ENABLE_WXWIDGETS AND UNIX AND NOT APPLE)

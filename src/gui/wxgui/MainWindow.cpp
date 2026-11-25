@@ -375,6 +375,12 @@ MainWindow::MainWindow()
 
 	LoadSettings();
 
+#if BOOST_OS_MACOS
+	// Keyboard/Mouse "Trackpad Pressure" (helpers/MacPressure.mm)
+	extern void MacPressure_Install();
+	MacPressure_Install();
+#endif
+
 	// test hook: CEMU_TEST_INPUT_SETTINGS=SECONDS opens Options > Input settings at startup, closes
 	// it after SECONDS (which saves the controller profiles) and quits. CEMU_TEST_INPUT_SETTINGS_PAGE
 	// picks the tab (0-based). For scripted checks of the input settings with a portable profile.

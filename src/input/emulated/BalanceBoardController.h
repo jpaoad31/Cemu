@@ -3,6 +3,7 @@
 #include "input/emulated/WPADController.h"
 #include "input/emulated/BalanceBoardMath.h"
 #include "input/emulated/BoardLoad.h"
+#include "input/emulated/BoardGestures.h"
 #include "input/api/Wiimote/WiimoteMessages.h"
 
 // Emulated Wii Balance Board ("balance checker"). It always sits on WPAD channel 3, where Wii
@@ -45,6 +46,10 @@ public:
 		// the Weight group (BoardLoad.h): analogue, outside the button loops
 		kButtonId_Load = BoardLoad::kLoad,       // multiplier on the weight setting, unbound = 1
 		kButtonId_LoadOffset = BoardLoad::kLoadOffset, // kg added, unbound = 0
+
+		// the Gestures group (BoardGestures.h): buttons playing shaped movements
+		kButtonId_GestureFirst = BoardGestures::kFirstId,
+		kButtonId_GestureLast = BoardGestures::kFirstId + BoardGestures::kCount - 1,
 	};
 
 	BalanceBoardController(size_t player_index);
@@ -135,10 +140,20 @@ public:
 	int get_battery_level() const { return BalanceBoardMath::BatteryRawToLevel(get_battery_raw()); }
 
 	// the Weight group (emulated board only): Load (unbound 1) and Load offset in kg (unbound 0),
-	// evaluated from their bindings now; the total = weight x Load + offset, clamped (0 when stepped off)
+	// evaluated from their bindings now
 	double get_load() const;
 	double get_load_offset() const;
-	double get_total_weight(bool stepped_off) const;
+
+	// the emulated board now: the Load binding and the balance bindings with the Gestures on top
+	// (BoardGestures::Compose), total = weight x load + offset, clamped (0 when stepped off)
+	struct EmulatedState
+	{
+		double load = 1;    // combined Load
+		double total = 0;   // kg on the board
+		double x = 0, y = 0; // centre of balance, board units ((R-L)/W, (F-B)/W)
+		uint32_t gestures = 0; // BoardGestures active bits
+	};
+	EmulatedState get_emulated_state(bool stepped_off) const;
 
 	// settings
 	double get_weight() const { return m_weight; }
@@ -167,6 +182,9 @@ private:
 	std::atomic<bool> m_step_off_toggle_was_down = false;
 
 	BalanceBoardMath::ExtMemory m_ext_memory;
+
+	// the Gestures' state (evaluated from the emulation and the UI threads; the engine locks)
+	mutable BoardGestures::Engine m_gestures;
 
 	// last calibration and sample of the real board, kept while it is reconnecting
 	mutable std::mutex m_real_mutex;

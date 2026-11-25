@@ -167,6 +167,7 @@ main window.
 | `Cursor X` `Cursor Y` | position over the window's image, -1..1, Y down |
 | `Cursor X+` `X-` `Y+` `Y-` | the half axes, 0..1 (what the groups bind, like stick directions) |
 | `Move X+` `X-` `Y+` `Y-` | relative motion (1 = the image width in half a second); `` `Mouse:Move X+` & `Mouse:Right` `` = only while dragging |
+| `Trackpad Pressure` | (no window variants) the click's force on a Force Touch trackpad, 0..1; 0 when not clicking. macOS: a local NSEvent monitor (`wxgui/helpers/MacPressure.mm`) asks for `NSPressureBehaviorPrimaryGeneric` at each mouse down (one stage, no force-click detent; a stage-2 event reads 1). Not verified on hardware. 0 on other OSes. E.g. the board's Load `` 1 + 0.32 * `Trackpad Pressure` `` |
 
 Only buttons and the wheel are "pressed", so **Detect** catches clicks and the wheel, not moves. While the
 input settings window is open (it is modal: the game windows get no events), any click in it counts as the
@@ -203,8 +204,9 @@ devices and bindings, then everything is editable.
   pad, motion on when it has a gyro, else mouse tilt; mouse touch), *Keyboard + Remote GamePad*.
 - Wii Remote: *Keyboard + mouse pointer* (pointer = TV cursor, A TV click | X, B right click | Z, 1 2, = +,
   - -, H home, arrows, Nunchuk WASD/C/Shift, R recenter), *Real Wii Remote* (a connected one).
-- Balance Board: *Emulated: keyboard + mouse* (P power, O step off, balance = TV cursor, Weight: hold Space
-  60%, U jump, hold B bob; see BALANCE_BOARD.md "Bindable weight"), *Real board*.
+- Balance Board: *Emulated: keyboard + mouse* (P power, O step off, balance = TV cursor, Gestures U jump,
+  N squat, B bob, T march, Y sprint, 7/8 feet, 9 lift, 0 circle, 4 sit, 5 rock; see BALANCE_BOARD.md
+  "Bindable weight and Gestures"), *Real board*.
 - Pro / Classic: *SDL gamepad*.
 
 ## Expressions
@@ -228,8 +230,8 @@ device of that API). Input is the device's input name or `#id`. Examples:
 | `min max clamp abs deadzone(x,dz)` | | value > 0.5 |
 | `toggle(x)` `hold(x,s)` `pulse(x,s)` `timer(s)` | stateful: flip on press / after s seconds held / s seconds after a press / 0..1 sawtooth | |
 
-Buttons use *active*; sticks, triggers and the board's Weight group (Load, unbound = 1; Load offset) use the
-value, unclamped (`1 - 0.4 * \`Space\``). Numbers: `2`, `0.4`, `.5`. Tests can fix the clock of the stateful
+Buttons (also the board's Gestures) use *active*; sticks, triggers and the board's Weight group (Load,
+unbound = 1; Load offset) use the value, unclamped (`1 - 0.4 * \`Space\``). Numbers: `2`, `0.4`, `.5`. Tests can fix the clock of the stateful
 functions with `InputExpr::set_test_time`. Code: `src/input/emulated/InputExpression.{h,cpp}`
 (no Cemu dependencies).
 
@@ -286,7 +288,7 @@ Wiimote / board / bridge internals were left alone apart from `BalanceBoardContr
     clang++ -std=c++20 -Wall -I src -I $P/include src/input/emulated/InputExpressionTest.cpp \
       src/input/emulated/InputExpression.cpp src/input/emulated/InputProfileBindings.cpp \
       src/input/emulated/MouseBindings.cpp src/input/emulated/SingleDeviceMigration.cpp \
-      src/input/emulated/BoardLoad.cpp src/input/emulated/BalanceBoardMath.cpp \
+      src/input/emulated/BoardGestures.cpp src/input/emulated/BalanceBoardMath.cpp \
       $P/lib/libpugixml.a -o /tmp/exprtest && /tmp/exprtest
 
 Scripted window check with a **portable** data folder (a `portable/` directory next to the .app; never the

@@ -45,12 +45,12 @@ private:
 
 	wxStaticText* m_status;
 
-	// the Weight group (Load, Load offset) and its presets
+	// the Weight group (Load, Load offset) and the Gestures group
 	void add_weight_group(wxSizer* sizer);
-	void on_weight_preset(int preset);
 	void on_mapping_action(MappingControl* control, MappingControl::Action action) override;
 	wxGauge* m_load_gauge;
 	wxStaticText* m_load_text;
+	wxStaticText* m_gesture_text;
 
 #ifdef HAS_IOBLUETOOTH
 	// macOS: connect a real board over IOBluetooth (no pairing)

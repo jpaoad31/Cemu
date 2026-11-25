@@ -8,7 +8,7 @@
 #include "input/emulated/VPADController.h"
 #include "input/emulated/WiimoteController.h"
 #include "input/emulated/BalanceBoardController.h"
-#include "input/emulated/BoardLoad.h"
+#include "input/emulated/BoardGestures.h"
 #include "input/api/RemoteGamePad/RemoteGamePadProtocol.h"
 #ifdef SUPPORTS_WIIMOTE
 #include "input/api/Wiimote/NativeWiimoteController.h"
@@ -88,7 +88,7 @@ namespace InputPresets
 			};
 		case EmulatedController::BalanceBoard:
 			return {
-				{"board_emulated", "Emulated: Keyboard/Mouse", "Centre of balance = the mouse over the TV window; P power, O step off/on; weight: hold Space = 60%, U jump, hold B bob."},
+				{"board_emulated", "Emulated: Keyboard/Mouse", "Centre of balance = the mouse over the TV window; P power, O step off/on. Gestures: U jump, N squat, B bob, T march, Y sprint, 7/8 left/right foot, 9 lift, 0 circle, 4 sit, 5 rock."},
 				{"board_real", "Real board", "A connected Balance Board (through the bridge or Bluetooth)."},
 			};
 		case EmulatedController::Pro:
@@ -138,8 +138,6 @@ namespace InputPresets
 			return {
 				{BalanceBoardController::kButtonId_Power, key("P")},
 				{BalanceBoardController::kButtonId_StepOffToggle, key("O")},
-				// Weight: Space 60% while held, U jump, B bob (keys no other keyboard preset uses)
-				{BalanceBoardController::kButtonId_Load, BoardLoad::KeyboardDefaultLoad()},
 			};
 		default:
 			return {};
@@ -220,6 +218,16 @@ namespace InputPresets
 				extra.insert(extra.end(), tilt.begin(), tilt.end());
 			}
 		}
+		if (id == "board_emulated")
+		{
+			// the Gestures (not in Default bindings): keys no other keyboard preset uses and not P/O
+			using G = BoardGestures::Gesture;
+			for (const auto& [g, k] : std::initializer_list<std::pair<G, const char*>>{
+				{G::kJump, "U"}, {G::kSquat, "N"}, {G::kBob, "B"}, {G::kMarch, "T"}, {G::kSprint, "Y"},
+				{G::kLeftFoot, "7"}, {G::kRightFoot, "8"}, {G::kLift, "9"}, {G::kCircleCW, "0"},
+				{G::kSit, "4"}, {G::kRock, "5"}})
+				extra.emplace_back(BoardGestures::Id(g), key(k));
+		}
 		for (const auto& [control, text] : extra)
 		{
 			const auto existing = controller.get_mapping_expression(control);
@@ -227,7 +235,7 @@ namespace InputPresets
 		}
 
 		result.ok = true;
-		result.message = fmt::format("Preset loaded: {}{}", device->display_name(), extra.empty() ? "" : " (+ the mouse, explicitly)");
+		result.message = fmt::format("Preset loaded: {}{}", device->display_name(), id == "vpad_sdl" && !extra.empty() ? " (+ the mouse, explicitly)" : "");
 		return result;
 	}
 }

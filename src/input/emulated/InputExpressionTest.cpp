@@ -5,7 +5,7 @@
 //   clang++ -std=c++20 -Wall -I src -I $P/include src/input/emulated/InputExpressionTest.cpp \
 //     src/input/emulated/InputExpression.cpp src/input/emulated/InputProfileBindings.cpp \
 //     src/input/emulated/MouseBindings.cpp src/input/emulated/SingleDeviceMigration.cpp \
-//     src/input/emulated/BoardLoad.cpp src/input/emulated/BalanceBoardMath.cpp \
+//     src/input/emulated/BoardGestures.cpp src/input/emulated/BalanceBoardMath.cpp \
 //     $P/lib/libpugixml.a -o /tmp/exprtest && /tmp/exprtest
 
 #include "input/emulated/InputExpression.h"
@@ -13,6 +13,8 @@
 #include "input/emulated/MouseBindings.h"
 #include "input/emulated/SingleDeviceMigration.h"
 #include "input/emulated/BoardLoad.h"
+#include "input/emulated/BoardGestures.h"
+#include <deque>
 #include "input/emulated/BalanceBoardMath.h"
 #include "input/api/Mouse/MouseInputs.h"
 
@@ -384,7 +386,12 @@ static void test_mouse_inputs()
 		CHECK(IsValid(id));
 		CHECK(FromName(Name(id)) == std::optional<uint64_t>(id));
 	}
-	CHECK_EQ(AllIds().size(), (size_t)kWindowCount * (size_t)kInputCount);
+	// Trackpad Pressure exists once (no TV/GamePad variants)
+	CHECK_EQ(AllIds().size(), (size_t)kWindowCount * (size_t)kInputCount - 2);
+	CHECK(IsValid(Id(kAny, kPressure)) && !IsValid(Id(kTV, kPressure)) && !IsValid(Id(kGamePad, kPressure)));
+	CHECK(FromCombinedName("trackpad pressure") == std::optional<uint64_t>(KeyboardId(Id(kAny, kPressure))));
+	CHECK(!FromCombinedName("TV Trackpad Pressure").has_value());
+	CHECK(!IsPressable(Id(kAny, kPressure)));
 	CHECK_EQ(Name(Id(kGamePad, kLeft)), std::string("GamePad Left"));
 	CHECK_EQ(Name(Id(kTV, kCursorYN)), std::string("TV Cursor Y-"));
 	CHECK_EQ(Name(Id(kAny, kWheelUp)), std::string("Wheel Up"));
@@ -876,93 +883,37 @@ static void test_board_load()
 			CHECK(off[i] == kCal0Kg);
 	}
 
-	// the presets
+	// a pulse over time (the expression engine's own functions, with the test clock)
 	{
-		CHECK_EQ(BoardLoad::AddTerm("", BoardLoad::LighterTerm("`Space`", 40)), std::string("1 - 0.4 * `Space`"));
-		CHECK_EQ(BoardLoad::AddTerm("  ", BoardLoad::HeavierTerm("`B`", 50)), std::string("1 + 0.5 * `B`"));
-		// added to an expression of lower precedence: kept whole
-		auto e = Expression::parse(BoardLoad::AddTerm("`A` | `C`", BoardLoad::LighterTerm("`Space`", 40)), dev);
-		CHECK(e.ok());
-		CHECK_EQ(e.text(), std::string("(`A` | `C`) - 0.4 * `Space`"));
-		e = Expression::parse(BoardLoad::AddTerm("1 - 0.4 * `Space`", BoardLoad::HeavierTerm("`B`", 50)), dev);
-		CHECK_EQ(e.text(), std::string("1 - 0.4 * `Space` + 0.5 * `B`"));
-
-		// the Keyboard/Mouse default: Space 60% held, U jump, B bob
-		e = Expression::parse(BoardLoad::KeyboardDefaultLoad(), dev);
-		CHECK(e.ok());
-		CHECK(e.warnings().empty());
-		set_test_time(50.0);
-		CHECK(near_f(load_of(e), 1.0));
-		dev.set(0, kSpace, 1);
-		CHECK(near_f(load_of(e), 0.6));
-		dev.clear();
-		CHECK(near_f(load_of(e), 1.0));
-	}
-
-	// jump: ~0 for 0.3 s from the press (held or not), then 150% for 0.15 s, then back
-	{
-		auto e = Expression::parse(BoardLoad::AddTerm("", BoardLoad::JumpTerm("`U`")), dev);
+		auto e = Expression::parse("1 + 0.8 * pulse(`U`, 0.1)", dev);
 		CHECK(e.ok());
 		set_test_time(100.0);
 		CHECK(near_f(load_of(e), 1.0));
 		dev.set(0, kU, 1);
-		CHECK(near_f(load_of(e), 0.0));
+		CHECK(near_f(load_of(e), 1.8));
+		dev.clear();
 		set_test_time(100.05);
-		dev.clear(); // a tap
-		CHECK(near_f(load_of(e), 0.0));
-		set_test_time(100.29);
-		CHECK(near_f(load_of(e), 0.0));
-		set_test_time(100.31);
-		CHECK(near_f(load_of(e), 1.5));
-		set_test_time(100.44);
-		CHECK(near_f(load_of(e), 1.5));
-		set_test_time(100.46);
+		CHECK(near_f(load_of(e), 1.8));
+		set_test_time(100.11);
 		CHECK(near_f(load_of(e), 1.0));
-		set_test_time(102.0);
-		CHECK(near_f(load_of(e), 1.0));
-		// again, holding the key: the same shape
-		dev.set(0, kU, 1);
-		CHECK(near_f(load_of(e), 0.0));
-		set_test_time(102.35);
-		CHECK(near_f(load_of(e), 1.5));
-		set_test_time(103.0);
-		CHECK(near_f(load_of(e), 1.0));
-		dev.clear();
+		set_test_time(std::nullopt);
 	}
-
-	// bob: while held, between 60% and 100% at 1.5 Hz; 100% when released
-	{
-		auto e = Expression::parse(BoardLoad::AddTerm("", BoardLoad::BobTerm("`B`")), dev);
-		CHECK(e.ok());
-		CHECK_EQ(e.text(), std::string("1 - 0.4 * `B` * abs(2 * timer(0.667) - 1)"));
-		double lo = 2, hi = -1;
-		dev.set(0, kB, 1);
-		for (int i = 0; i < 200; i++)
-		{
-			set_test_time(10.0 + i * 0.01); // 2 s: three periods
-			const double v = load_of(e);
-			lo = std::min(lo, v);
-			hi = std::max(hi, v);
-		}
-		CHECK(lo >= 0.6 - 1e-4 && lo < 0.62);
-		CHECK(hi <= 1.0 + 1e-4 && hi > 0.98);
-		dev.clear();
-		CHECK(near_f(load_of(e), 1.0));
-	}
-	set_test_time(std::nullopt);
 
 	// profile round trip: Load is a binding like the others; an older profile has none (= 1)
 	{
-		const auto load_text = Expression::parse(BoardLoad::KeyboardDefaultLoad(), dev).text();
+		const auto load_text = Expression::parse("0.1 + 0.5 * `Space`", dev).text();
 		pugi::xml_document doc;
 		auto root = doc.append_child("emulated_controller");
-		InputProfile::WriteBindings(root, {{1, "`P`"}, {BoardLoad::kLoad, load_text}, {BoardLoad::kLoadOffset, "10 * `K`"}});
+		InputProfile::WriteBindings(root, {{1, "`P`"}, {BoardLoad::kLoad, load_text}, {BoardLoad::kLoadOffset, "10 * `K`"},
+			{BoardGestures::Id(BoardGestures::kJump), "`U`"}, {BoardGestures::Id(BoardGestures::kRock), "`5`"}});
 		std::ostringstream xml;
 		doc.save(xml);
 		pugi::xml_document back;
 		CHECK(back.load_string(xml.str().c_str()));
 		const auto bindings = InputProfile::ReadBindings(back.child("emulated_controller"));
-		CHECK_EQ(bindings.size(), (size_t)3);
+		CHECK_EQ(bindings.size(), (size_t)5);
+		CHECK_EQ(bindings.at(130), std::string("`U`"));
+		CHECK_EQ(bindings.at(141), std::string("`5`"));
 		CHECK_EQ(bindings.at(BoardLoad::kLoad), load_text);
 		CHECK_EQ(bindings.at(BoardLoad::kLoadOffset), std::string("10 * `K`"));
 		CHECK_EQ(Expression::parse(bindings.at(BoardLoad::kLoad), dev).text(), load_text);
@@ -971,7 +922,513 @@ static void test_board_load()
 		CHECK(old.load_string("<emulated_controller><bindings version=\"3\"><binding id=\"1\">`P`</binding><binding id=\"6\">`6`</binding></bindings></emulated_controller>"));
 		const auto old_bindings = InputProfile::ReadBindings(old.child("emulated_controller"));
 		CHECK(!old_bindings.contains(BoardLoad::kLoad));
+		CHECK(std::none_of(old_bindings.begin(), old_bindings.end(), [](const auto& b) { return b.first >= BoardGestures::kFirstId; }));
 		CHECK(near_f(load_of(Expression()), 1.0));
+	}
+}
+
+// ---- the board's Gestures against the game's own detectors (BOARD_INPUT_AUDIT.md) ----
+
+namespace
+{
+	using namespace BoardGestures;
+
+	// one frame as the game sees it
+	struct Frame
+	{
+		double raw = 0;        // GetPltWeight / body weight (unsmoothed)
+		double ratio4 = 0;     // 4-frame mean (GetWeightRation)
+		double gx = 0, gy = 0; // CalcRatio: 4-frame cells, (R-L)/body x 1.65
+		double bwx = 0, bwy = 0; // balanceWeight: (R-L)/body, unsmoothed
+		double kg = 0;
+		double load = 1, x = 0, y = 0; // the emulator's composed values
+		uint32_t active = 0;
+	};
+
+	// the engine at 60 Hz through the real load-cell path (EmulatedSensorsRaw -> RawToKg), with the
+	// game's smoothing on top
+	struct BoardSim
+	{
+		static constexpr double kBody = 60.0;
+		Engine engine;
+		Params params; // default 27 cm feet
+		int frame = 0;
+		double binding_load = 1.0; // the Load binding
+		double base_x = 0, base_y = 0; // the Balance bindings (board units)
+		std::deque<std::array<double, 4>> cells;
+		std::vector<Frame> frames;
+
+		Frame step(std::array<bool, kCount> down)
+		{
+			const double t = 1000.0 + frame / kFrameRate;
+			frame++;
+			const auto g = engine.update(t, down, params);
+			const auto c = Compose(binding_load, base_x, base_y, g);
+			const double total = BalanceBoardMath::LoadedWeight(kBody, c.load, 0, false);
+			const auto raw = BalanceBoardMath::EmulatedSensorsRaw(c.x, c.y, total);
+			std::array<double, 4> kg{};
+			for (int i = 0; i < 4; i++)
+				kg[i] = BalanceBoardMath::RawToKg(raw[i]);
+			cells.push_back(kg);
+			if (cells.size() > 4)
+				cells.pop_front();
+			std::array<double, 4> avg{};
+			for (const auto& k : cells)
+				for (int i = 0; i < 4; i++)
+					avg[i] += k[i] / cells.size();
+			using namespace BalanceBoardMath;
+			Frame f;
+			f.kg = kg[0] + kg[1] + kg[2] + kg[3];
+			f.raw = f.kg / kBody;
+			f.ratio4 = (avg[0] + avg[1] + avg[2] + avg[3]) / kBody;
+			f.gx = ((avg[kTopRight] + avg[kBottomRight]) - (avg[kTopLeft] + avg[kBottomLeft])) / kBody * kGameCobScale;
+			f.gy = ((avg[kTopRight] + avg[kTopLeft]) - (avg[kBottomRight] + avg[kBottomLeft])) / kBody * kGameCobScale;
+			f.bwx = ((kg[kTopRight] + kg[kBottomRight]) - (kg[kTopLeft] + kg[kBottomLeft])) / kBody;
+			f.bwy = ((kg[kTopRight] + kg[kTopLeft]) - (kg[kBottomRight] + kg[kBottomLeft])) / kBody;
+			f.load = c.load;
+			f.x = c.x;
+			f.y = c.y;
+			f.active = g.active;
+			frames.push_back(f);
+			return f;
+		}
+		// hold the given gestures for n frames
+		void run(int n, std::initializer_list<Gesture> held = {})
+		{
+			std::array<bool, kCount> down{};
+			for (auto g : held)
+				down[g] = true;
+			for (int i = 0; i < n; i++)
+				step(down);
+		}
+		// frames [from, end)
+		std::vector<Frame> since(size_t from) const { return {frames.begin() + from, frames.end()}; }
+	};
+
+	// Trampoline (RPStepTrampolineBBJump::movement): raw > 1.35, then raw < 0.85 within 60 frames
+	bool trampoline_jump(const std::vector<Frame>& f)
+	{
+		for (size_t i = 0; i < f.size(); i++)
+		{
+			if (f[i].raw <= 1.35)
+				continue;
+			for (size_t j = i + 1; j < f.size() && j <= i + 60; j++)
+			{
+				if (f[j].raw < 0.85)
+					return true;
+			}
+		}
+		return false;
+	}
+	// longest run of frames with pred
+	template<typename P>
+	int longest_run(const std::vector<Frame>& f, P pred)
+	{
+		int best = 0, run = 0;
+		for (const auto& x : f)
+		{
+			run = pred(x) ? run + 1 : 0;
+			best = std::max(best, run);
+		}
+		return best;
+	}
+	// Obstacle Course chkJump: 4f ratio / max(1, 80-frame mean) > 1.5 with |COB x| <= 0.75
+	bool obstacle_jump(const std::vector<Frame>& f)
+	{
+		for (size_t i = 1; i < f.size(); i++)
+		{
+			double mean = 0;
+			const size_t n = std::min<size_t>(80, i);
+			for (size_t j = i - n; j < i; j++)
+				mean += f[j].ratio4 / n;
+			if (f[i].ratio4 / std::max(1.0, mean) > 1.5 && std::abs(f[i].gx) <= 0.75)
+				return true;
+		}
+		return false;
+	}
+	// Rhythm Kung Fu knee bend (checkBoard), on the 4f ratio: a fall of >= 0.02/f for >= 4 frames to
+	// a bottom < 0.85, then (after <= 3 flat frames) a rise of >= 0.005/f for >= 2 frames. Counts them.
+	int kungfu_bends(const std::vector<Frame>& f)
+	{
+		int count = 0;
+		size_t i = 1;
+		while (i < f.size())
+		{
+			size_t j = i;
+			while (j < f.size() && f[j - 1].ratio4 - f[j].ratio4 >= 0.02)
+				j++;
+			const size_t fall = j - i;
+			if (fall >= 4 && f[j - 1].ratio4 < 0.85)
+			{
+				size_t k = j, flat = 0;
+				while (k < f.size() && f[k].ratio4 - f[k - 1].ratio4 < 0.005 && flat <= 3)
+				{
+					k++;
+					flat++;
+				}
+				size_t rise = 0;
+				while (k < f.size() && f[k].ratio4 - f[k - 1].ratio4 >= 0.005)
+				{
+					k++;
+					rise++;
+				}
+				if (flat <= 3 && rise >= 2)
+					count++;
+				i = std::max(k, j + 1);
+			}
+			else
+				i = j + 1;
+		}
+		return count;
+	}
+	// steps: COB x alternating past +-threshold for >= hold frames (Obstacle CalcPitch); returns
+	// the frames between alternations
+	std::vector<int> alternations(const std::vector<Frame>& f, double threshold, int hold)
+	{
+		std::vector<int> periods;
+		int side = 0, run = 0, run_side = 0, last = -1;
+		for (size_t i = 0; i < f.size(); i++)
+		{
+			const int s = f[i].gx > threshold ? 1 : f[i].gx < -threshold ? -1 : 0;
+			run = (s != 0 && s == run_side) ? run + 1 : 1;
+			run_side = s;
+			if (s != 0 && s != side && run >= hold)
+			{
+				if (last >= 0)
+					periods.push_back((int)i - last);
+				last = (int)i;
+				side = s;
+			}
+		}
+		return periods;
+	}
+	// Island Cycling (RPHpBikeInputPedal): COB x smoothed x0.5 a frame swinging +-0.2 past its
+	// running average; the step periods
+	std::vector<int> bike_steps(const std::vector<Frame>& f)
+	{
+		std::vector<int> periods;
+		double s = 0, avg = 0;
+		int side = 0, last = -1;
+		for (size_t i = 0; i < f.size(); i++)
+		{
+			s += 0.5 * (f[i].gx - s);
+			avg += (f[i].gx - avg) / 60.0;
+			const int now = s > avg + 0.2 ? 1 : s < avg - 0.2 ? -1 : 0;
+			if (now != 0 && now != side)
+			{
+				if (last >= 0)
+					periods.push_back((int)i - last);
+				last = (int)i;
+				side = now;
+			}
+		}
+		return periods;
+	}
+	double median(std::vector<int> v)
+	{
+		if (v.empty())
+			return 0;
+		std::sort(v.begin(), v.end());
+		return v[v.size() / 2];
+	}
+	bool idle_exact(const Frame& f, double load = 1.0, double x = 0, double y = 0)
+	{
+		return f.load == load && f.x == x && f.y == y && f.active == 0;
+	}
+}
+
+static void test_board_gestures()
+{
+	// the detectors reject standing still and the earlier guessed shapes (negative controls)
+	{
+		BoardSim sim;
+		sim.run(120);
+		CHECK(!trampoline_jump(sim.frames) && !obstacle_jump(sim.frames) && kungfu_bends(sim.frames) == 0);
+		// the old Jump preset: 0 for 0.3 s, then 150% for 0.15 s
+		BoardSim old;
+		old.run(60);
+		old.binding_load = 0;
+		old.run(18);
+		old.binding_load = 1.5;
+		old.run(9);
+		old.binding_load = 1;
+		old.run(60);
+		CHECK(!trampoline_jump(old.frames));
+		CHECK(longest_run(old.frames, [](const Frame& x) { return x.raw <= 0.05; }) >= 8); // Obstacle quits
+		CHECK(!obstacle_jump(old.frames));
+		// the old Bob: a 60..100% triangle at 1.5 Hz falls at exactly 0.02/f
+		BoardSim tri;
+		for (int i = 0; i < 180; i++)
+		{
+			const double phase = std::fmod(i / 40.0, 1.0);
+			tri.binding_load = 1 - 0.4 * (1 - std::abs(2 * phase - 1)); // 1 -> 0.6 -> 1 over 40 f
+			tri.run(1);
+		}
+		CHECK(kungfu_bends(tri.frames) == 0);
+		CHECK(std::none_of(tri.frames.begin(), tri.frames.end(), [](const Frame& x) { return x.raw > 1.0 + 1e-6; }));
+	}
+
+	// Jump: 1.8 for 6 f, 0.4 for 8 f, back over 4 f
+	{
+		BoardSim sim;
+		sim.run(30);
+		const size_t from = sim.frames.size();
+		sim.run(3, {kJump}); // a tap
+		sim.run(60);
+		const auto f = sim.since(from);
+		CHECK(near_f(f[0].load, 1.8) && near_f(f[5].load, 1.8) && near_f(f[6].load, 0.4) && near_f(f[13].load, 0.4));
+		CHECK(near_f(f[18].load, 1.0, 0.01) && f[19].load == 1.0);
+		CHECK(trampoline_jump(f));                                                        // > 1.35 then < 0.85
+		CHECK(longest_run(f, [](const Frame& x) { return x.ratio4 < 0.05; }) == 0);        // Trampoline air warning
+		CHECK(std::any_of(f.begin(), f.end(), [](const Frame& x) { return x.ratio4 >= 1.4; })); // Ski Jump take-off
+		CHECK(longest_run(f, [](const Frame& x) { return x.ratio4 <= 0.01; }) < 5);        // Ski Jump foul
+		CHECK(obstacle_jump(sim.frames));                                                  // Obstacle Course
+		CHECK(longest_run(f, [](const Frame& x) { return x.raw <= 0.05; }) < 8);           // Obstacle quit
+		CHECK(std::any_of(f.begin(), f.end(), [](const Frame& x) { return x.raw > 1.6; })); // Climbing, Diving
+		CHECK(std::any_of(f.begin(), f.end(), [](const Frame& x) { return x.raw > 1.1; })); // Dance load slot
+		CHECK(idle_exact(f.back()));
+		// a held key jumps once
+		const size_t held = sim.frames.size();
+		sim.run(60, {kJump});
+		CHECK(trampoline_jump(sim.since(held)));
+		CHECK(idle_exact(sim.frames.back(), 1.0));
+	}
+
+	// Squat: a tap is a knee bend (Kung Fu), a hold a squat (Dance load < 0.7, N-Back 0.5-0.8)
+	{
+		BoardSim sim;
+		sim.run(30);
+		size_t from = sim.frames.size();
+		sim.run(6, {kSquat}); // ~100 ms tap
+		sim.run(40);
+		auto f = sim.since(from);
+		CHECK_EQ(kungfu_bends(f), 1);
+		CHECK(std::all_of(f.begin(), f.end(), [](const Frame& x) { return x.raw < 1.2; })); // Island Flyer peak < 1.3
+		CHECK(idle_exact(f.back()));
+		from = sim.frames.size();
+		sim.run(40, {kSquat});
+		f = sim.since(from);
+		CHECK(near_f(f.back().load, 0.6));
+		CHECK(longest_run(f, [](const Frame& x) { return x.raw < 0.7; }) >= 10);
+		CHECK(std::any_of(f.begin(), f.end(), [](const Frame& x) { return x.ratio4 >= 0.5 && x.ratio4 <= 0.8; }));
+		from = sim.frames.size();
+		sim.run(40);
+		f = sim.since(from);
+		CHECK(std::any_of(f.begin(), f.end(), [](const Frame& x) { return near_f(x.load, 1.15); })); // overshoot
+		CHECK(idle_exact(f.back()));
+	}
+
+	// Bob: a Kung Fu bend each cycle, above 1.1 each cycle (Dance), dips under 0.985 (Island Flyer)
+	{
+		BoardSim sim;
+		sim.run(30);
+		const size_t from = sim.frames.size();
+		sim.run(180, {kBob}); // 3 s = 4.5 cycles
+		const size_t released = sim.frames.size();
+		sim.run(60);
+		const auto f = sim.since(from);
+		const auto held = std::vector<Frame>(f.begin(), f.begin() + 180);
+		CHECK(kungfu_bends(held) >= 4);
+		int peaks = 0, dips = 0;
+		for (size_t i = 1; i < held.size(); i++)
+		{
+			peaks += held[i].raw > 1.1 && held[i - 1].raw <= 1.1;
+			dips += held[i].ratio4 < 0.985 && held[i - 1].ratio4 >= 0.985;
+		}
+		CHECK(peaks >= 4);
+		CHECK(dips >= 4);
+		CHECK(std::all_of(f.begin(), f.end(), [](const Frame& x) { return x.raw < 1.3 && x.raw > 0.55; }));
+		// the cycle in progress finishes, then exactly 1
+		CHECK(idle_exact(sim.frames.back()));
+		CHECK(released > 0);
+	}
+
+	// Feet (Basic Step poses, 4f): left, both, right, off; Lift = knee up
+	{
+		BoardSim sim;
+		sim.run(10);
+		const auto pose = [&](std::initializer_list<Gesture> held) { sim.run(20, held); return sim.frames.back(); };
+		auto f = pose({kLeftFoot});
+		CHECK(f.gx < -0.01 && f.ratio4 >= 0.25 && f.ratio4 <= 0.75);
+		CHECK(near_f(f.gx, -0.52, 0.02)); // about -0.5 (audit)
+		f = pose({kLeftFoot, kRightFoot});
+		CHECK(std::abs(f.gx) <= 0.7 && f.ratio4 >= 0.95);
+		f = pose({kRightFoot});
+		CHECK(f.gx > 0.01 && f.ratio4 >= 0.25 && f.ratio4 <= 0.75);
+		f = pose({kRightFoot, kLift});
+		CHECK(f.ratio4 >= 1.0 && f.gx > -0.3); // knee up, not past 0.3 on the wrong side
+		f = pose({});
+		CHECK(f.kg < 2.0 && std::abs(f.gx) < 0.05); // off
+		sim.run(2 * 60);                              // after 2 s with no foot: standing again
+		CHECK(idle_exact(sim.frames.back()));
+	}
+
+	// March / Sprint: Obstacle running (+-0.5 for >= 4 f, alternating), Island Cycling pace
+	{
+		BoardSim sim;
+		sim.run(30);
+		size_t from = sim.frames.size();
+		sim.run(10 * 24, {kMarch});
+		auto f = sim.since(from);
+		auto p = alternations(f, 0.5, 4);
+		CHECK(p.size() >= 8);
+		CHECK(median(p) == 24);
+		CHECK(std::all_of(f.begin(), f.end(), [](const Frame& x) { return x.ratio4 > 0.5; }));
+		auto bike = bike_steps(f);
+		CHECK(median(bike) == 24); // mid pace (22..40)
+		sim.run(10);
+		CHECK(idle_exact(sim.frames.back()));
+		from = sim.frames.size();
+		sim.run(20 * 11, {kSprint});
+		f = sim.since(from);
+		bike = bike_steps(f);
+		CHECK(bike.size() >= 10);
+		CHECK(median(bike) < 13); // sprint
+		CHECK(median(alternations(f, 0.5, 4)) == 11);
+		// Walking test: crossing +-0.35 with ratio >= 0.5
+		CHECK(alternations(f, 0.35, 1).size() >= 10);
+	}
+
+	// Circle: Hula (after a 0.1 dead zone the stick is > 0.15 long and turns > 2 deg/f in its direction)
+	for (const auto dir : {kCircleCW, kCircleCCW})
+	{
+		BoardSim sim;
+		sim.run(10);
+		const size_t from = sim.frames.size();
+		sim.run(120, {dir});
+		const auto f = sim.since(from);
+		int good = 0;
+		for (size_t i = 5; i < f.size(); i++)
+		{
+			const double len = std::hypot(f[i].gx, f[i].gy) - 0.1;
+			double d = (std::atan2(f[i].gy, f[i].gx) - std::atan2(f[i - 1].gy, f[i - 1].gx)) * 180.0 / 3.14159265358979;
+			while (d > 180) d -= 360;
+			while (d < -180) d += 360;
+			const double along = dir == kCircleCW ? -d : d; // clockwise seen from above: the angle falls
+			good += len > 0.15 && along > 2.0 && along < 25.0;
+		}
+		CHECK(good >= (int)(f.size() - 5) * 95 / 100);
+		CHECK(near_f(std::hypot(f.back().gx, f.back().gy), 0.6, 0.05));
+		sim.run(5);
+		CHECK(idle_exact(sim.frames.back()));
+	}
+
+	// Sit: the Luge start gate (ratio 0.1..0.9, change <= 0.3 kg and COB average <= 0.1 over 10 f)
+	{
+		const auto luge_gate = [](const std::vector<Frame>& f) {
+			if (f.size() < 10)
+				return false;
+			double lo = 1e9, hi = -1e9, cob = 0;
+			for (size_t i = f.size() - 10; i < f.size(); i++)
+			{
+				if (f[i].ratio4 < 0.1 || f[i].ratio4 > 0.9)
+					return false;
+				lo = std::min(lo, f[i].kg);
+				hi = std::max(hi, f[i].kg);
+				cob += f[i].bwx / 10;
+			}
+			return hi - lo <= 0.3 && std::abs(cob) <= 0.1;
+		};
+		BoardSim sim;
+		sim.run(30);
+		CHECK(!luge_gate(sim.frames)); // standing doesn't pass
+		sim.run(1, {kSit});            // toggle on
+		sim.run(20);
+		CHECK(luge_gate(sim.frames));
+		CHECK(near_f(sim.frames.back().load, 0.8));
+		// Rock: 0.7..0.95, and the COB y goes 0.05 behind its IIR average on each push
+		const size_t from = sim.frames.size();
+		sim.run(10 * 60, {kRock});
+		const auto f = sim.since(from);
+		CHECK(std::all_of(f.begin(), f.end(), [](const Frame& x) { return x.raw > 0.69 && x.raw < 0.96; }));
+		double ave = 0;
+		int pushes = 0;
+		bool in_push = false;
+		for (size_t i = 0; i < f.size(); i++)
+		{
+			ave = (179 * ave + f[i].bwy) / 180;
+			const bool push = f[i].bwy < ave - 0.05;
+			if (push && !in_push && i >= 3 * 60)
+				pushes++;
+			in_push = push;
+		}
+		CHECK(pushes >= 6); // one a second over the last 7 s
+		sim.run(10);
+		CHECK(near_f(sim.frames.back().load, 0.8)); // still sitting
+		sim.run(1, {kSit});                          // toggle off
+		CHECK(idle_exact(sim.frames.back()));
+	}
+
+	// idle: no gesture leaves anything behind; the re-weigh (60-frame mean within 0.3 kg) passes
+	{
+		BoardSim sim;
+		sim.run(5, {kJump});
+		sim.run(5, {kSquat});
+		sim.run(30, {kBob});
+		sim.run(30, {kMarch, kCircleCW});
+		sim.run(120);
+		const auto f = sim.since(sim.frames.size() - 60);
+		CHECK(std::all_of(f.begin(), f.end(), [](const Frame& x) { return idle_exact(x) && x.raw == 1.0; }));
+		double lo = 1e9, hi = -1e9;
+		for (const auto& x : f)
+		{
+			lo = std::min(lo, x.kg);
+			hi = std::max(hi, x.kg);
+		}
+		CHECK(hi - lo <= 0.3);
+	}
+
+	// composition
+	{
+		// the rule
+		Output g;
+		g.load_add = 0.8;
+		g.load_scale = 0.5;
+		g.x = 0.3;
+		auto c = Compose(0.6, 0.9, -0.2, g);
+		CHECK(near_f(c.load, 0.7) && near_f(c.x, 1.0) && near_f(c.y, -0.2)); // (0.6 + 0.8) x 0.5; x clamped
+		c = Compose(0.37, 0.1, 0.2, Output{});
+		CHECK(c.load == 0.37 && c.x == 0.1 && c.y == 0.2); // nothing active: the bindings exactly
+
+		// March with a mouse lean: the steps alternate around the lean (Island Cycling still steps)
+		BoardSim sim;
+		sim.base_x = 0.3 * 27.0 / 43.0; // the mouse at 30% right
+		sim.run(30);
+		size_t from = sim.frames.size();
+		sim.run(10 * 24, {kMarch});
+		auto f = sim.since(from);
+		CHECK(median(bike_steps(f)) == 24);
+		double mean = 0;
+		for (const auto& x : f)
+			mean += x.bwx / f.size();
+		CHECK(near_f(mean, 0.3 * 27.0 / 43.0, 0.05));
+		sim.run(10);
+		CHECK(idle_exact(sim.frames.back(), 1.0, 0.3 * 27.0 / 43.0, 0));
+
+		// Jump during March: the jump fires and the steps go on
+		sim.base_x = 0;
+		from = sim.frames.size();
+		sim.run(48, {kMarch});
+		sim.run(4, {kMarch, kJump});
+		sim.run(48, {kMarch});
+		f = sim.since(from);
+		CHECK(trampoline_jump(f));
+		CHECK(alternations(f, 0.5, 4).size() >= 3);
+
+		// a Load binding (Water Gun resting foot) with a Squat on top: additive
+		BoardSim wg;
+		wg.binding_load = 0.1;
+		wg.run(10);
+		CHECK(wg.frames.back().load == 0.1);
+		wg.run(20, {kSquat});
+		CHECK(near_f(wg.frames.back().load, -0.3)); // 0.1 + (0.6 - 1): the total clamps at 0 kg
+		CHECK(wg.frames.back().kg == 0.0);
+
+		// one foot + Squat: half the (dipped) weight on that foot
+		BoardSim fs;
+		fs.run(20, {kLeftFoot, kSquat});
+		CHECK(near_f(fs.frames.back().load, 0.3));
+		CHECK(fs.frames.back().x < 0);
 	}
 }
 
@@ -987,6 +1444,7 @@ int main()
 	test_keyboard_mouse_names();
 	test_migration();
 	test_board_load();
+	test_board_gestures();
 	if (g_failures)
 	{
 		std::printf("%d failure(s)\n", g_failures);

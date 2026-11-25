@@ -241,10 +241,12 @@ device pointer when a device drops out (9ea9be7).
   Advanced editor (tagged and coloured). Old multi-device profiles keep their main non-keyboard device and drop
   the others' bindings (logged, red note in the tab); bindings version 3. Fixes the mix-ups: a Wii Remote
   silently on the Balance Board, the mouse tilting the GamePad while the phone sent motion.
-- **Bindable board weight** (branch `board-weight`, committed, not yet tested by hand; see `BALANCE_BOARD.md`
-  "Bindable weight"): the emulated board's Weight group, Load (x weight, unbound 1) and Load offset (kg) as
-  expressions, e.g. `` 1 - 0.4 * `Space` ``; presets lighter/heavier while held, jump, bob; a live Load bar and
-  total; Keyboard/Mouse defaults Space 60%, U jump, B bob. Real board unchanged.
+- **Bindable board weight and Gestures** (branch `board-weight`, committed, not yet tested by hand; see
+  `BALANCE_BOARD.md` "Bindable weight and Gestures"): the emulated board's Load (× weight, unbound exactly 1)
+  and Load offset as expressions; a Gestures group (Jump, Squat, Bob, feet, Lift, March, Sprint, Circle, Sit,
+  Rock) with shapes from the game's detectors (`~/temp/wii-fit-u/board/BOARD_INPUT_AUDIT.md`), added on top of
+  the bindings; a Keyboard/Mouse "Trackpad Pressure" input (macOS Force Touch, unverified on hardware). Real
+  board unchanged. The first version's guessed presets (lighter/heavier/jump/bob) were removed.
 
 - **Virtual Wii Fit Meter** (branch `fit-meter`, committed, not yet tested in the game; see `FIT_METER.md`): HLE of
   `nsysccr.CCRCDCPerIrdaControl` + `vpadbase.VPADBASEIsInit/GetIRCStatus/ClearIRCEvent` (the GamePad's IR port,

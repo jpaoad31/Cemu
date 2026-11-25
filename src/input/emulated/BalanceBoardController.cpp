@@ -3,6 +3,7 @@
 #include "input/api/Controller.h"
 #include "input/InputManager.h"
 #include "input/emulated/MouseBindings.h"
+#include <chrono>
 #ifdef SUPPORTS_WIIMOTE
 #include "input/api/Wiimote/NativeWiimoteController.h"
 #endif
@@ -134,15 +135,8 @@ std::array<uint16, BalanceBoardMath::kSensorCount> BalanceBoardController::get_s
 
 std::array<uint16, BalanceBoardMath::kSensorCount> BalanceBoardController::compute_sensor_values(bool stepped_off) const
 {
-	// the weight setting x the Load binding (+ the offset); the centre of balance is independent of it
-	const double total = get_total_weight(stepped_off);
-
-	// a full stick deflection moves the centre of balance by the foot separation/length,
-	// relative to the distance between the load cells
-	const auto axis = get_axis();
-	const double x = axis.x * (m_foot_separation / BalanceBoardMath::kSensorDistanceX);
-	const double y = axis.y * (m_foot_length / BalanceBoardMath::kSensorDistanceY);
-	return BalanceBoardMath::EmulatedSensorsRaw(x, y, total);
+	const auto state = get_emulated_state(stepped_off);
+	return BalanceBoardMath::EmulatedSensorsRaw(state.x, state.y, state.total);
 }
 
 double BalanceBoardController::get_load() const
@@ -155,11 +149,31 @@ double BalanceBoardController::get_load_offset() const
 	return get_bound_value(kButtonId_LoadOffset).value_or(0.0f);
 }
 
-double BalanceBoardController::get_total_weight(bool stepped_off) const
+BalanceBoardController::EmulatedState BalanceBoardController::get_emulated_state(bool stepped_off) const
 {
-	if (stepped_off)
-		return 0.0;
-	return BalanceBoardMath::LoadedWeight(m_weight, get_load(), get_load_offset(), false);
+	// the gestures' buttons
+	std::array<bool, BoardGestures::kCount> down{};
+	for (int g = 0; g < BoardGestures::kCount; g++)
+		down[g] = is_mapping_down(BoardGestures::Id((BoardGestures::Gesture)g));
+	BoardGestures::Params params;
+	params.foot_x = m_foot_separation / BalanceBoardMath::kSensorDistanceX;
+	const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	const auto gestures = m_gestures.update(now, down, params);
+
+	// a full stick deflection moves the centre of balance by the foot separation/length,
+	// relative to the distance between the load cells
+	const auto axis = get_axis();
+	const double x = axis.x * (m_foot_separation / BalanceBoardMath::kSensorDistanceX);
+	const double y = axis.y * (m_foot_length / BalanceBoardMath::kSensorDistanceY);
+	const auto c = BoardGestures::Compose(get_load(), x, y, gestures);
+
+	EmulatedState state;
+	state.load = c.load;
+	state.x = c.x;
+	state.y = c.y;
+	state.gestures = gestures.active;
+	state.total = stepped_off ? 0.0 : BalanceBoardMath::LoadedWeight(m_weight, c.load, get_load_offset(), false);
+	return state;
 }
 
 BalanceBoardController::RealBoard BalanceBoardController::get_real_board() const
@@ -410,6 +424,18 @@ std::string_view BalanceBoardController::get_button_name(ButtonId id)
 	case kButtonId_StepOffHold: return TR_NOOP("Step off (hold)");
 	case kButtonId_Load: return TR_NOOP("Load");
 	case kButtonId_LoadOffset: return TR_NOOP("Load offset (kg)");
+	case kButtonId_GestureFirst + BoardGestures::kJump: return TR_NOOP("Jump");
+	case kButtonId_GestureFirst + BoardGestures::kSquat: return TR_NOOP("Squat");
+	case kButtonId_GestureFirst + BoardGestures::kBob: return TR_NOOP("Bob");
+	case kButtonId_GestureFirst + BoardGestures::kLeftFoot: return TR_NOOP("Left foot");
+	case kButtonId_GestureFirst + BoardGestures::kRightFoot: return TR_NOOP("Right foot");
+	case kButtonId_GestureFirst + BoardGestures::kLift: return TR_NOOP("Lift");
+	case kButtonId_GestureFirst + BoardGestures::kMarch: return TR_NOOP("March");
+	case kButtonId_GestureFirst + BoardGestures::kSprint: return TR_NOOP("Sprint");
+	case kButtonId_GestureFirst + BoardGestures::kCircleCW: return TR_NOOP("Circle (clockwise)");
+	case kButtonId_GestureFirst + BoardGestures::kCircleCCW: return TR_NOOP("Circle (counter-clockwise)");
+	case kButtonId_GestureFirst + BoardGestures::kSit: return TR_NOOP("Sit (toggle)");
+	case kButtonId_GestureFirst + BoardGestures::kRock: return TR_NOOP("Rock");
 	default:
 		return "";
 	}

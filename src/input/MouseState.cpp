@@ -70,6 +70,12 @@ void MouseState::on_button(Source source, int button, bool down, int x, int y)
 	}
 }
 
+void MouseState::on_pressure(float pressure)
+{
+	std::scoped_lock lock(m_mutex);
+	m_pressure = std::isfinite(pressure) ? std::clamp(pressure, 0.0f, 1.0f) : 0.0f;
+}
+
 void MouseState::on_wheel(Source source, float notches)
 {
 	if (source >= kSourceCount || notches == 0)
@@ -195,6 +201,9 @@ float MouseState::value(uint64_t id) const
 		}
 		return 0;
 	}
+
+	if (input == kPressure)
+		return m_pressure;
 
 	// position and motion: one window (no prefix: the one the mouse is in)
 	const int source = window_source(window);

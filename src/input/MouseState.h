@@ -29,6 +29,8 @@ public:
 	void on_move(Source source, int x, int y); // physical pixels in the window's canvas
 	void on_button(Source source, int button, bool down, int x, int y); // button: MouseInputs::kLeft..kForward
 	void on_wheel(Source source, float notches); // + up
+	// trackpad click force 0..1 (macOS Force Touch, MacPressure.mm); 0 when the click ends
+	void on_pressure(float pressure);
 	// the settings window's view of the buttons (polled; mask of MouseInputs buttons); active = false
 	// when it closes
 	void set_settings_buttons(uint32_t mask, bool active);
@@ -63,5 +65,6 @@ private:
 	mutable std::mutex m_mutex;
 	std::array<Window, kSourceCount> m_windows{};
 	bool m_settings_active = false;
+	float m_pressure = 0;
 	int m_last_window = kMainWindow; // the game window the mouse was last in
 };
