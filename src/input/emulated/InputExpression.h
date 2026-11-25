@@ -144,4 +144,7 @@ namespace InputExpr
 	bool looks_like_device(std::string_view text);
 	std::string device_key(const DeviceSet& devices, size_t dev); // "API/uuid"
 	std::string input_key(const DeviceSet& devices, size_t dev, InputId id); // name if it maps back, else #id
+
+	// tests: the time (seconds) that toggle/hold/pulse/timer see; nullopt = the real clock
+	void set_test_time(std::optional<double> seconds);
 }

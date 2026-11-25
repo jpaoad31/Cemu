@@ -110,6 +110,12 @@ namespace BalanceBoardMath
 	constexpr double kMaxWeight = 250.0;            // kg
 	constexpr int kDefaultBattery = 100;            // percent
 
+	// Emulated board: the total on the board = weight setting x Load + offset (kg), clamped to
+	// 0..kMaxWeight; 0 while stepped off. A Load or offset that isn't finite counts as unbound (1, 0).
+	double LoadedWeight(double weight, double load, double offset_kg, bool stepped_off);
+	// Emulated board: centre of balance (-1..1, as CenterOfBalanceToSensors) and total -> raw load cells
+	std::array<uint16_t, kSensorCount> EmulatedSensorsRaw(double x, double y, double total_weight);
+
 	// Battery charge in percent -> raw battery byte of WPADBLStatus (Dolphin's linear fit)
 	uint8_t BatteryPercentToRaw(int percent);
 	// Raw battery byte -> level 0 (empty) to 4 (full)

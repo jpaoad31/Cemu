@@ -75,6 +75,8 @@ void InputPanel::on_timer(const EmulatedControllerPtr& emulated_controller, cons
 		if (!control->IsShownOnScreen())
 			continue;
 		const auto id = control->mapping();
+		if (m_no_live.contains(id))
+			continue;
 		control->set_live(emulated_controller->get_mapping_value(id), emulated_controller->is_mapping_down(id));
 	}
 }

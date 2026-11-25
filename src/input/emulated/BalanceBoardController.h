@@ -2,6 +2,7 @@
 
 #include "input/emulated/WPADController.h"
 #include "input/emulated/BalanceBoardMath.h"
+#include "input/emulated/BoardLoad.h"
 #include "input/api/Wiimote/WiimoteMessages.h"
 
 // Emulated Wii Balance Board ("balance checker"). It always sits on WPAD channel 3, where Wii
@@ -9,7 +10,7 @@
 // The load cell maths come from Dolphin's emulated board (see BalanceBoardMath.h).
 //
 // Two sources:
-// - emulated (default): weight setting, Balance bindings (a stick, keys, the mouse cursor), step off hotkeys;
+// - emulated (default): weight setting x the Weight group's Load (+ offset), Balance bindings (a stick, keys, the mouse cursor), step off hotkeys;
 // - a real board: when a "Wiimote" API controller is assigned to this controller, the game gets
 //   that board's raw load cells, temperature and battery and the calibration read from it
 //   (WiimoteControllerProvider reads them, see BalanceBoardData). The settings sliders and the
@@ -40,6 +41,10 @@ public:
 		kButtonId_StepOffHold,
 
 		kButtonId_Max,
+
+		// the Weight group (BoardLoad.h): analogue, outside the button loops
+		kButtonId_Load = BoardLoad::kLoad,       // multiplier on the weight setting, unbound = 1
+		kButtonId_LoadOffset = BoardLoad::kLoadOffset, // kg added, unbound = 0
 	};
 
 	BalanceBoardController(size_t player_index);
@@ -128,6 +133,12 @@ public:
 	// battery byte of WPADBLStatus (the real board's extension byte, or the Battery setting)
 	uint8 get_battery_raw() const;
 	int get_battery_level() const { return BalanceBoardMath::BatteryRawToLevel(get_battery_raw()); }
+
+	// the Weight group (emulated board only): Load (unbound 1) and Load offset in kg (unbound 0),
+	// evaluated from their bindings now; the total = weight x Load + offset, clamped (0 when stepped off)
+	double get_load() const;
+	double get_load_offset() const;
+	double get_total_weight(bool stepped_off) const;
 
 	// settings
 	double get_weight() const { return m_weight; }

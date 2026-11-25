@@ -4,6 +4,8 @@
 #include "input/emulated/InputExpression.h"
 
 #include <algorithm>
+#include <atomic>
+#include <limits>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -13,6 +15,25 @@
 namespace InputExpr
 {
 	using Clock = std::chrono::steady_clock;
+
+	namespace
+	{
+		// tests: a fixed time instead of the clock (NaN: the real clock)
+		std::atomic<double> g_test_seconds{std::numeric_limits<double>::quiet_NaN()};
+
+		Clock::time_point clock_now()
+		{
+			const double t = g_test_seconds.load();
+			if (std::isnan(t))
+				return Clock::now();
+			return Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(t)));
+		}
+	}
+
+	void set_test_time(std::optional<double> seconds)
+	{
+		g_test_seconds.store(seconds ? *seconds : std::numeric_limits<double>::quiet_NaN());
+	}
 
 	struct Node
 	{
@@ -623,7 +644,7 @@ namespace InputExpr
 
 		float eval_func(const Node& n, const InputSource& src)
 		{
-			const auto now = Clock::now();
+			const auto now = clock_now();
 			const auto seconds_since = [&](Clock::time_point t) { return std::chrono::duration<double>(now - t).count(); };
 			if (n.func == "min")
 				return std::min(eval_value(*n.args[0], src), eval_value(*n.args[1], src));

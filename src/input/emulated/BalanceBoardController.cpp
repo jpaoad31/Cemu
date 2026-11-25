@@ -134,18 +134,32 @@ std::array<uint16, BalanceBoardMath::kSensorCount> BalanceBoardController::get_s
 
 std::array<uint16, BalanceBoardMath::kSensorCount> BalanceBoardController::compute_sensor_values(bool stepped_off) const
 {
-	std::array<uint16, BalanceBoardMath::kSensorCount> raw{};
-	const double total = stepped_off ? 0.0 : m_weight;
+	// the weight setting x the Load binding (+ the offset); the centre of balance is independent of it
+	const double total = get_total_weight(stepped_off);
 
 	// a full stick deflection moves the centre of balance by the foot separation/length,
 	// relative to the distance between the load cells
 	const auto axis = get_axis();
 	const double x = axis.x * (m_foot_separation / BalanceBoardMath::kSensorDistanceX);
 	const double y = axis.y * (m_foot_length / BalanceBoardMath::kSensorDistanceY);
-	const auto sensors = BalanceBoardMath::CenterOfBalanceToSensors(x, y, total);
-	for (int i = 0; i < BalanceBoardMath::kSensorCount; i++)
-		raw[i] = BalanceBoardMath::KgToRaw(sensors[i]);
-	return raw;
+	return BalanceBoardMath::EmulatedSensorsRaw(x, y, total);
+}
+
+double BalanceBoardController::get_load() const
+{
+	return get_bound_value(kButtonId_Load).value_or(1.0f);
+}
+
+double BalanceBoardController::get_load_offset() const
+{
+	return get_bound_value(kButtonId_LoadOffset).value_or(0.0f);
+}
+
+double BalanceBoardController::get_total_weight(bool stepped_off) const
+{
+	if (stepped_off)
+		return 0.0;
+	return BalanceBoardMath::LoadedWeight(m_weight, get_load(), get_load_offset(), false);
 }
 
 BalanceBoardController::RealBoard BalanceBoardController::get_real_board() const
@@ -208,6 +222,9 @@ BalanceBoardController::SourceInfo BalanceBoardController::get_source_info() con
 		info.source = Source::Emulated;
 		info.text = is_balance_mapped() ? "Emulated board: weight setting, balance from its bindings"
 			: "Emulated board: weight setting, balance centred (no balance bindings)";
+		if (has_mapping(kButtonId_Load) || has_mapping(kButtonId_LoadOffset))
+			info.text = is_balance_mapped() ? "Emulated board: weight setting x Load, balance from its bindings"
+				: "Emulated board: weight setting x Load, balance centred (no balance bindings)";
 		return info;
 	}
 	if (!is_real_source(real))
@@ -391,6 +408,8 @@ std::string_view BalanceBoardController::get_button_name(ButtonId id)
 	case kButtonId_Balance_Right: return TR_NOOP("right");
 	case kButtonId_StepOffToggle: return TR_NOOP("Step off (toggle)");
 	case kButtonId_StepOffHold: return TR_NOOP("Step off (hold)");
+	case kButtonId_Load: return TR_NOOP("Load");
+	case kButtonId_LoadOffset: return TR_NOOP("Load offset (kg)");
 	default:
 		return "";
 	}

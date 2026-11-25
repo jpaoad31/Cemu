@@ -5,12 +5,15 @@
 //   clang++ -std=c++20 -Wall -I src -I $P/include src/input/emulated/InputExpressionTest.cpp \
 //     src/input/emulated/InputExpression.cpp src/input/emulated/InputProfileBindings.cpp \
 //     src/input/emulated/MouseBindings.cpp src/input/emulated/SingleDeviceMigration.cpp \
+//     src/input/emulated/BoardLoad.cpp src/input/emulated/BalanceBoardMath.cpp \
 //     $P/lib/libpugixml.a -o /tmp/exprtest && /tmp/exprtest
 
 #include "input/emulated/InputExpression.h"
 #include "input/emulated/InputProfileBindings.h"
 #include "input/emulated/MouseBindings.h"
 #include "input/emulated/SingleDeviceMigration.h"
+#include "input/emulated/BoardLoad.h"
+#include "input/emulated/BalanceBoardMath.h"
 #include "input/api/Mouse/MouseInputs.h"
 
 #include <pugixml.hpp>
@@ -790,6 +793,188 @@ static void test_migration()
 	}
 }
 
+static bool near_f(double a, double b, double eps = 1e-4) { return std::abs(a - b) < eps; }
+
+// the board's Weight group: Load expressions (constants, arithmetic, the presets over time), the
+// load cells they give, the profile round trip
+static void test_board_load()
+{
+	FakeDevices dev;
+	dev.def = 0; // Keyboard/Mouse
+	constexpr InputId kSpace = 49, kB = 1, kU = 20, kJ = 9;
+	// the controller's rule: unbound (or not parsing) = 1
+	const auto load_of = [&](const Expression& e) -> double {
+		if (e.empty() || !e.ok())
+			return 1.0;
+		return e.value(dev);
+	};
+
+	// numeric constants and arithmetic
+	{
+		auto e = Expression::parse("1 - 0.4*`Space`", dev);
+		CHECK(e.ok());
+		CHECK_EQ(e.text(), std::string("1 - 0.4 * `Space`"));
+		CHECK(near_f(load_of(e), 1.0));
+		dev.set(0, kSpace, 1);
+		CHECK(near_f(load_of(e), 0.6));
+		dev.clear();
+		e = Expression::parse("1 - 0.4*`Space` + 0.5*`B`", dev);
+		CHECK(e.ok());
+		dev.set(0, kB, 1);
+		CHECK(near_f(load_of(e), 1.5));
+		dev.set(0, kSpace, 1);
+		CHECK(near_f(load_of(e), 1.1));
+		dev.clear();
+		e = Expression::parse(".5 * 3 / 2 - -0.25", dev); // leading dot, unary minus
+		CHECK(e.ok());
+		CHECK(near_f(e.value(dev), 1.0));
+		e = Expression::parse("1 - `J`", dev);
+		dev.set(0, kJ, 1);
+		CHECK(near_f(load_of(e), 0.0));
+		dev.clear();
+		// unbound and broken bindings keep the full weight
+		CHECK(near_f(load_of(Expression()), 1.0));
+		e = Expression::parse("1 - 0.4 *", dev);
+		CHECK(!e.ok());
+		CHECK(near_f(load_of(e), 1.0));
+	}
+
+	// the total on the board: weight x Load + offset, clamped to 0..250 kg, 0 when stepped off
+	{
+		using namespace BalanceBoardMath;
+		CHECK(near_f(LoadedWeight(60, 1.0, 0, false), 60));
+		CHECK(near_f(LoadedWeight(60, 0.6, 0, false), 36));
+		CHECK(near_f(LoadedWeight(60, 1.5, 0, false), 90));
+		CHECK(near_f(LoadedWeight(60, -0.4, 0, false), 0));
+		CHECK(near_f(LoadedWeight(200, 2.0, 0, false), kMaxWeight));
+		CHECK(near_f(LoadedWeight(60, 1.0, 10, false), 70));
+		CHECK(near_f(LoadedWeight(60, 1.0, -80, false), 0));
+		CHECK(near_f(LoadedWeight(60, 0.6, 0, true), 0));
+		CHECK(near_f(LoadedWeight(60, std::nan(""), 0, false), 60));
+	}
+
+	// load cells: the total follows the Load, the centre of balance stays where it is
+	{
+		using namespace BalanceBoardMath;
+		const double x = 0.3, y = -0.2;
+		for (const double load : {1.0, 0.6, 1.5, 0.1})
+		{
+			const double total = LoadedWeight(60, load, 0, false);
+			const auto raw = EmulatedSensorsRaw(x, y, total);
+			std::array<double, kSensorCount> kg{};
+			double sum = 0;
+			for (int i = 0; i < kSensorCount; i++)
+				sum += kg[i] = RawToKg(raw[i]);
+			CHECK(near_f(sum, 60 * load, 0.05)); // 10 g per raw unit and cell
+			double cx, cy;
+			SensorsToCenterOfBalance(kg, cx, cy);
+			CHECK(near_f(cx, x, 0.01));
+			CHECK(near_f(cy, y, 0.01));
+		}
+		const auto off = EmulatedSensorsRaw(x, y, LoadedWeight(60, 1.0, 0, true));
+		for (int i = 0; i < kSensorCount; i++)
+			CHECK(off[i] == kCal0Kg);
+	}
+
+	// the presets
+	{
+		CHECK_EQ(BoardLoad::AddTerm("", BoardLoad::LighterTerm("`Space`", 40)), std::string("1 - 0.4 * `Space`"));
+		CHECK_EQ(BoardLoad::AddTerm("  ", BoardLoad::HeavierTerm("`B`", 50)), std::string("1 + 0.5 * `B`"));
+		// added to an expression of lower precedence: kept whole
+		auto e = Expression::parse(BoardLoad::AddTerm("`A` | `C`", BoardLoad::LighterTerm("`Space`", 40)), dev);
+		CHECK(e.ok());
+		CHECK_EQ(e.text(), std::string("(`A` | `C`) - 0.4 * `Space`"));
+		e = Expression::parse(BoardLoad::AddTerm("1 - 0.4 * `Space`", BoardLoad::HeavierTerm("`B`", 50)), dev);
+		CHECK_EQ(e.text(), std::string("1 - 0.4 * `Space` + 0.5 * `B`"));
+
+		// the Keyboard/Mouse default: Space 60% held, U jump, B bob
+		e = Expression::parse(BoardLoad::KeyboardDefaultLoad(), dev);
+		CHECK(e.ok());
+		CHECK(e.warnings().empty());
+		set_test_time(50.0);
+		CHECK(near_f(load_of(e), 1.0));
+		dev.set(0, kSpace, 1);
+		CHECK(near_f(load_of(e), 0.6));
+		dev.clear();
+		CHECK(near_f(load_of(e), 1.0));
+	}
+
+	// jump: ~0 for 0.3 s from the press (held or not), then 150% for 0.15 s, then back
+	{
+		auto e = Expression::parse(BoardLoad::AddTerm("", BoardLoad::JumpTerm("`U`")), dev);
+		CHECK(e.ok());
+		set_test_time(100.0);
+		CHECK(near_f(load_of(e), 1.0));
+		dev.set(0, kU, 1);
+		CHECK(near_f(load_of(e), 0.0));
+		set_test_time(100.05);
+		dev.clear(); // a tap
+		CHECK(near_f(load_of(e), 0.0));
+		set_test_time(100.29);
+		CHECK(near_f(load_of(e), 0.0));
+		set_test_time(100.31);
+		CHECK(near_f(load_of(e), 1.5));
+		set_test_time(100.44);
+		CHECK(near_f(load_of(e), 1.5));
+		set_test_time(100.46);
+		CHECK(near_f(load_of(e), 1.0));
+		set_test_time(102.0);
+		CHECK(near_f(load_of(e), 1.0));
+		// again, holding the key: the same shape
+		dev.set(0, kU, 1);
+		CHECK(near_f(load_of(e), 0.0));
+		set_test_time(102.35);
+		CHECK(near_f(load_of(e), 1.5));
+		set_test_time(103.0);
+		CHECK(near_f(load_of(e), 1.0));
+		dev.clear();
+	}
+
+	// bob: while held, between 60% and 100% at 1.5 Hz; 100% when released
+	{
+		auto e = Expression::parse(BoardLoad::AddTerm("", BoardLoad::BobTerm("`B`")), dev);
+		CHECK(e.ok());
+		CHECK_EQ(e.text(), std::string("1 - 0.4 * `B` * abs(2 * timer(0.667) - 1)"));
+		double lo = 2, hi = -1;
+		dev.set(0, kB, 1);
+		for (int i = 0; i < 200; i++)
+		{
+			set_test_time(10.0 + i * 0.01); // 2 s: three periods
+			const double v = load_of(e);
+			lo = std::min(lo, v);
+			hi = std::max(hi, v);
+		}
+		CHECK(lo >= 0.6 - 1e-4 && lo < 0.62);
+		CHECK(hi <= 1.0 + 1e-4 && hi > 0.98);
+		dev.clear();
+		CHECK(near_f(load_of(e), 1.0));
+	}
+	set_test_time(std::nullopt);
+
+	// profile round trip: Load is a binding like the others; an older profile has none (= 1)
+	{
+		const auto load_text = Expression::parse(BoardLoad::KeyboardDefaultLoad(), dev).text();
+		pugi::xml_document doc;
+		auto root = doc.append_child("emulated_controller");
+		InputProfile::WriteBindings(root, {{1, "`P`"}, {BoardLoad::kLoad, load_text}, {BoardLoad::kLoadOffset, "10 * `K`"}});
+		std::ostringstream xml;
+		doc.save(xml);
+		pugi::xml_document back;
+		CHECK(back.load_string(xml.str().c_str()));
+		const auto bindings = InputProfile::ReadBindings(back.child("emulated_controller"));
+		CHECK_EQ(bindings.size(), (size_t)3);
+		CHECK_EQ(bindings.at(BoardLoad::kLoad), load_text);
+		CHECK_EQ(bindings.at(BoardLoad::kLoadOffset), std::string("10 * `K`"));
+		CHECK_EQ(Expression::parse(bindings.at(BoardLoad::kLoad), dev).text(), load_text);
+
+		pugi::xml_document old;
+		CHECK(old.load_string("<emulated_controller><bindings version=\"3\"><binding id=\"1\">`P`</binding><binding id=\"6\">`6`</binding></bindings></emulated_controller>"));
+		const auto old_bindings = InputProfile::ReadBindings(old.child("emulated_controller"));
+		CHECK(!old_bindings.contains(BoardLoad::kLoad));
+		CHECK(near_f(load_of(Expression()), 1.0));
+	}
+}
+
 int main()
 {
 	test_parse_and_print();
@@ -801,6 +986,7 @@ int main()
 	test_default_device();
 	test_keyboard_mouse_names();
 	test_migration();
+	test_board_load();
 	if (g_failures)
 	{
 		std::printf("%d failure(s)\n", g_failures);

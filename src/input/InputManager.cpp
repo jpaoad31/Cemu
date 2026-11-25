@@ -615,6 +615,10 @@ bool InputManager::save(size_t player_index, std::string_view filename)
 		std::vector<std::pair<uint64_t, uint64_t>> legacy;
 		for (const auto mapping : emulated_controller->get_mapping_ids())
 		{
+			// the board's Load: its first input alone would mean "full weight only while pressed"
+			// if the profile ever lost <bindings>; older builds don't know the control anyway
+			if (emulated_controller->type() == EmulatedController::BalanceBoard && (mapping == BoardLoad::kLoad || mapping == BoardLoad::kLoadOffset))
+				continue;
 			if (const auto button = emulated_controller->get_mapping_button(mapping, *controller))
 				legacy.emplace_back(mapping, *button);
 		}

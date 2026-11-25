@@ -89,6 +89,9 @@ public:
 	bool is_mapping_down(uint64 mapping) const;
 	float get_mapping_value(uint64 mapping) const; // 0..1 (axis directions: the deflection)
 	bool has_mapping(uint64 mapping) const;
+	// the binding's value, unclamped; nullopt when unbound or it doesn't parse (for controls whose
+	// unbound value isn't 0, e.g. the board's Load)
+	std::optional<float> get_bound_value(uint64 mapping) const;
 	// short text for the UI ("X | A [Remote GamePad]": inputs of another device are tagged)
 	std::string get_mapping_name(uint64 mapping) const;
 	// the binding names another device explicitly (advanced)

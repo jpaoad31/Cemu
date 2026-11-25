@@ -8,9 +8,16 @@
 #include <wx/button.h>
 #include <wx/timer.h>
 #include <wx/checkbox.h>
+#include <wx/gauge.h>
+#include <wx/spinctrl.h>
+#include <wx/dialog.h>
+#include <wx/statbox.h>
 
 #include "wxgui/helpers/wxHelpers.h"
 #include "wxgui/input/LiveIndicators.h"
+#include "wxgui/input/InputDetector.h"
+#include "input/emulated/BoardLoad.h"
+#include "input/api/Controller.h"
 
 #ifdef HAS_IOBLUETOOTH
 #include "input/api/Wiimote/darwin/IOBluetoothWiimote.h"
@@ -104,6 +111,18 @@ BalanceBoardInputPanel::BalanceBoardInputPanel(wxWindow* parent)
 	text->SetFont(bold_font);
 	m_item_sizer->Add(text, wxGBPosition(row, column), wxGBSpan(1, 3), wxALL | wxEXPAND, 5);
 	m_weight = add_setting_row(++row, column, _("Weight"), 0, (int)BalanceBoardMath::kMaxWeight, m_weight_text);
+	{
+		// the live Load (Weight group below) and the total it gives
+		auto* load_label = new wxStaticText(this, wxID_ANY, _("Load"));
+		load_label->SetToolTip(_("The Weight group's Load now (100% = the weight setting) and the total on the board."));
+		m_item_sizer->Add(load_label, wxGBPosition(++row, column), wxDefaultSpan, wxALL | wxALIGN_CENTER_VERTICAL, 5);
+		m_load_gauge = new wxGauge(this, wxID_ANY, (int)(BoardLoad::kLoadDisplayMax * 100), wxDefaultPosition, wxSize(150, -1));
+		m_load_gauge->SetToolTip(_("0 .. 200% of the weight setting"));
+		m_item_sizer->Add(m_load_gauge, wxGBPosition(row, column + 1), wxDefaultSpan, wxTOP | wxBOTTOM | wxEXPAND | wxALIGN_CENTER_VERTICAL, 5);
+		m_load_text = new wxStaticText(this, wxID_ANY, "100%");
+		m_load_text->SetMinSize(wxSize(110, -1));
+		m_item_sizer->Add(m_load_text, wxGBPosition(row, column + 2), wxDefaultSpan, wxALL | wxALIGN_CENTER_VERTICAL, 5);
+	}
 	m_foot_separation = add_setting_row(++row, column, _("Foot separation"), 0, 50, m_foot_separation_text);
 	m_foot_length = add_setting_row(++row, column, _("Foot length"), 0, 40, m_foot_length_text);
 	m_battery = add_setting_row(++row, column, _("Battery"), 0, 100, m_battery_text);
@@ -115,6 +134,7 @@ BalanceBoardInputPanel::BalanceBoardInputPanel(wxWindow* parent)
 	update_setting_texts();
 
 	main_sizer->Add(m_item_sizer, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 5);
+	add_weight_group(main_sizer);
 
 	m_status = new wxStaticText(this, wxID_ANY, wxEmptyString);
 	main_sizer->Add(m_status, 0, wxALL | wxEXPAND, 5);
@@ -281,6 +301,25 @@ void BalanceBoardInputPanel::on_timer(const EmulatedControllerPtr& emulated_cont
 			kg[BalanceBoardMath::kBottomLeft], kg[BalanceBoardMath::kBottomRight]);
 	}
 
+	// the Load now and the total it gives (emulated board)
+	{
+		wxString load_label;
+		int gauge = 0;
+		if (real_source)
+			load_label = _("unused (real board)");
+		else
+		{
+			const double load = board->get_load();
+			const double total = board->get_total_weight(board->is_stepped_off());
+			gauge = (int)std::lround(std::clamp(load, 0.0, BoardLoad::kLoadDisplayMax) * 100);
+			load_label = wxString::Format(_("%d%% = %.1f kg"), (int)std::lround(load * 100), total);
+		}
+		if (m_load_gauge->GetValue() != gauge)
+			m_load_gauge->SetValue(gauge);
+		if (m_load_text->GetLabel() != load_label)
+			m_load_text->SetLabel(load_label);
+	}
+
 	// the options only drive the emulated board
 	if (m_weight->IsEnabled() == real_source)
 	{
@@ -323,4 +362,259 @@ void BalanceBoardInputPanel::load_controller(const EmulatedControllerPtr& emulat
 	m_foot_length->SetValue((int)std::lround(board->get_foot_length()));
 	m_battery->SetValue(board->get_battery());
 	update_setting_texts();
+}
+
+// ---- Weight group ----
+
+namespace
+{
+	enum WeightPreset
+	{
+		kPresetLighter,
+		kPresetHeavier,
+		kPresetJump,
+		kPresetBob,
+	};
+
+	// `Input` for the controller's device, `API/uuid:Input` for another (as the Advanced editor)
+	wxString weight_input_text(const EmulatedControllerPtr& controller, const ControllerPtr& device, uint64 input)
+	{
+		const auto selected = controller->get_device();
+		const auto name = device->get_button_name(input);
+		if (selected && *selected == *device)
+			return wxString::FromUTF8(InputExpr::quote_input({}, name));
+		return wxString::FromUTF8(InputExpr::quote_input(fmt::format("{}/{}", InputAPI::to_string(device->api()), device->uuid()), name));
+	}
+
+	// one preset: an input (typed or detected), a percentage where it applies, add or replace;
+	// shows the resulting Load expression and checks it
+	class WeightPresetDialog : public wxDialog
+	{
+	public:
+		WeightPresetDialog(wxWindow* parent, const EmulatedControllerPtr& controller, int preset)
+			: wxDialog(parent, wxID_ANY, _("Weight preset"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE),
+			  m_controller(controller), m_preset(preset)
+		{
+			m_current = controller->get_mapping_expression(BalanceBoardController::kButtonId_Load);
+			auto* sizer = new wxBoxSizer(wxVERTICAL);
+
+			wxString what, default_input = "`Space`";
+			int percent = 40;
+			switch (preset)
+			{
+			case kPresetLighter:
+				what = _("Hold an input: the weight on the board is lighter by the percentage while it is held (an analogue trigger gives part of it).");
+				break;
+			case kPresetHeavier:
+				what = _("Hold an input: the weight on the board is heavier by the percentage while it is held (e.g. a landing, or pushing down).");
+				percent = 50;
+				default_input = "`B`";
+				break;
+			case kPresetJump:
+				what = wxString::Format(_("Jump: press the input once; the weight goes to 0 for %.2g s (in the air), then %d%% for %.2g s (the landing), then back."),
+					BoardLoad::kJumpAirSeconds, (int)std::lround((1 + BoardLoad::kJumpLandingExtra) * 100), BoardLoad::kJumpLandingSeconds);
+				default_input = "`U`";
+				break;
+			case kPresetBob:
+				what = wxString::Format(_("Bob: while the input is held, the weight goes up and down between (100 - depth)%% and 100%% at %.2g Hz."), BoardLoad::kBobHz);
+				percent = BoardLoad::kBobDepthPercent;
+				default_input = "`B`";
+				break;
+			}
+			auto* text = new wxStaticText(this, wxID_ANY, what);
+			text->Wrap(420);
+			sizer->Add(text, 0, wxALL, 8);
+
+			auto* grid = new wxFlexGridSizer(3, 4, 6);
+			grid->AddGrowableCol(1, 1);
+			grid->Add(new wxStaticText(this, wxID_ANY, _("Input")), 0, wxALIGN_CENTER_VERTICAL);
+			m_input = new wxTextCtrl(this, wxID_ANY, default_input);
+			m_input->SetToolTip(_("As in a binding: `Space`, `U`, `Keyboard/keyboard:Space` (another device)... or press Detect."));
+			grid->Add(m_input, 1, wxEXPAND);
+			m_detect = new wxButton(this, wxID_ANY, _("Detect"));
+			m_detect->Bind(wxEVT_BUTTON, &WeightPresetDialog::on_detect, this);
+			grid->Add(m_detect);
+			if (preset != kPresetJump)
+			{
+				grid->Add(new wxStaticText(this, wxID_ANY, preset == kPresetBob ? _("Depth (%)") : _("By (%)")), 0, wxALIGN_CENTER_VERTICAL);
+				m_percent = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, preset == kPresetHeavier ? 300 : 100, percent);
+				grid->Add(m_percent, 0);
+				grid->AddSpacer(0);
+			}
+			sizer->Add(grid, 0, wxLEFT | wxRIGHT | wxEXPAND, 8);
+
+			m_add = new wxCheckBox(this, wxID_ANY, _("Add to the current Load (keep its other presets)"));
+			m_add->SetValue(!m_current.empty());
+			m_add->Enable(!m_current.empty());
+			sizer->Add(m_add, 0, wxALL, 8);
+
+			m_preview = new wxStaticText(this, wxID_ANY, wxEmptyString);
+			sizer->Add(m_preview, 0, wxLEFT | wxRIGHT | wxEXPAND, 8);
+
+			sizer->Add(CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxALL | wxEXPAND, 8);
+			Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
+				if (!m_valid)
+				{
+					wxBell();
+					return;
+				}
+				event.Skip();
+			}, wxID_OK);
+
+			m_input->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { update(); });
+			if (m_percent)
+				m_percent->Bind(wxEVT_SPINCTRL, [this](wxCommandEvent&) { update(); });
+			m_add->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { update(); });
+			// keys pressed while Detect waits go to the detector
+			Bind(wxEVT_CHAR_HOOK, [](wxKeyEvent& event) {
+				if (auto* detector = InputDetector::Get(); detector && detector->on_char_hook(event))
+					return;
+				event.Skip();
+			});
+
+			update();
+			SetSizerAndFit(sizer);
+			SetMinSize(wxSize(GetSize().x, -1));
+			CentreOnParent();
+		}
+
+		~WeightPresetDialog() override
+		{
+			if (auto* detector = InputDetector::Get(); detector && detector->is_active())
+				detector->cancel();
+		}
+
+		const std::string& expression() const { return m_expression; }
+
+	private:
+		void on_detect(wxCommandEvent&)
+		{
+			auto* detector = InputDetector::Get();
+			if (!detector)
+				return;
+			m_detect->SetLabel(_("Press..."));
+			detector->start_for_input(m_controller,
+				[this](const ControllerPtr& c, uint64 input) { m_input->ChangeValue(weight_input_text(m_controller, c, input)); update(); },
+				[this](const InputDetector::Result&) { m_detect->SetLabel(_("Detect")); });
+		}
+
+		void update()
+		{
+			const std::string input = m_input->GetValue().utf8_string();
+			const int percent = m_percent ? m_percent->GetValue() : 0;
+			std::string term;
+			switch (m_preset)
+			{
+			case kPresetLighter: term = BoardLoad::LighterTerm(input, percent); break;
+			case kPresetHeavier: term = BoardLoad::HeavierTerm(input, percent); break;
+			case kPresetJump: term = BoardLoad::JumpTerm(input); break;
+			case kPresetBob: term = BoardLoad::BobTerm(input, percent); break;
+			}
+			const auto text = BoardLoad::AddTerm(m_add->GetValue() ? m_current : std::string(), term);
+			const auto expr = m_controller->parse_expression(text);
+			const auto leaves = expr.leaves();
+			m_valid = expr.ok() && !leaves.empty() && std::all_of(leaves.cbegin(), leaves.cend(), [](const InputExpr::Leaf& l) { return l.input.has_value(); });
+			m_expression = expr.ok() ? expr.text() : text;
+			wxString label = wxString::Format(_("Load = %s"), wxString::FromUTF8(m_expression));
+			if (!expr.ok())
+				label += "\n" + wxString::FromUTF8(expr.error());
+			else if (!m_valid)
+				label += "\n" + _("Unknown input: type it in backticks (`Space`) or press Detect.");
+			else
+			{
+				// the input also drives another board control (e.g. Space = Step off (hold))
+				const auto canonical_input = m_controller->parse_expression(input).text();
+				wxString also;
+				for (uint64 id = BalanceBoardController::kButtonId_Power; id < BalanceBoardController::kButtonId_Max; ++id)
+				{
+					if (!canonical_input.empty() && m_controller->get_mapping_expression(id).find(canonical_input) != std::string::npos)
+						also += (also.empty() ? "" : ", ") + wxGetTranslation(wxString::FromUTF8(BalanceBoardController::get_button_name((BalanceBoardController::ButtonId)id)));
+				}
+				if (!also.empty())
+					label += "\n" + wxString::Format(_("Note: %s is also bound to %s on this board."), wxString::FromUTF8(canonical_input), also);
+			}
+			m_preview->SetForegroundColour(m_valid ? wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT) : wxTheColourDatabase->Find("ERROR"));
+			m_preview->SetLabel(label);
+			m_preview->Wrap(420);
+			Layout();
+			Fit();
+		}
+
+		EmulatedControllerPtr m_controller;
+		int m_preset;
+		std::string m_current;
+		std::string m_expression;
+		bool m_valid = false;
+		wxTextCtrl* m_input = nullptr;
+		wxButton* m_detect = nullptr;
+		wxSpinCtrl* m_percent = nullptr;
+		wxCheckBox* m_add = nullptr;
+		wxStaticText* m_preview = nullptr;
+	};
+}
+
+void BalanceBoardInputPanel::add_weight_group(wxSizer* sizer)
+{
+	auto* row = new wxBoxSizer(wxHORIZONTAL);
+	auto* box = create_group(this, _("Weight"), {
+		{BalanceBoardController::kButtonId_Load, _("Load (x weight)")},
+		{BalanceBoardController::kButtonId_LoadOffset, _("Load offset (kg)")},
+	}, true);
+	auto* parent = box->GetStaticBox();
+	m_no_live.insert(BalanceBoardController::kButtonId_Load);
+	m_no_live.insert(BalanceBoardController::kButtonId_LoadOffset);
+
+	auto* help = new wxStaticText(parent, wxID_ANY, _("Total on the board = Weight x Load + offset (0..250 kg; Step off still gives 0). Unbound: Load 1 (full weight), offset 0. Expressions with numbers, e.g. 1 - 0.4 * `Space` (hold Space: 60%). Click a field for the editor, or use a preset:"));
+	help->Wrap(560);
+	box->Add(help, 0, wxLEFT | wxRIGHT | wxBOTTOM, 4);
+
+	auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+	const std::pair<int, wxString> presets[] = {
+		{kPresetLighter, _("Hold: lighter by N%...")},
+		{kPresetHeavier, _("Hold: heavier by N%...")},
+		{kPresetJump, _("Jump...")},
+		{kPresetBob, _("Bob while held...")},
+	};
+	for (const auto& [preset, label] : presets)
+	{
+		auto* button = new wxButton(parent, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+		button->Bind(wxEVT_BUTTON, [this, preset = preset](wxCommandEvent&) { on_weight_preset(preset); });
+		buttons->Add(button, 0, wxRIGHT, 4);
+	}
+	buttons->Add(create_clear_button(parent, {BalanceBoardController::kButtonId_Load, BalanceBoardController::kButtonId_LoadOffset}, _("the weight (full weight)")), 0, wxLEFT, 8);
+	box->Add(buttons, 0, wxALL, 4);
+
+	row->Add(box, 1, wxEXPAND);
+	sizer->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 10);
+}
+
+void BalanceBoardInputPanel::on_weight_preset(int preset)
+{
+	if (!m_controller)
+	{
+		report(_("Choose an emulated controller first."), true);
+		return;
+	}
+	WeightPresetDialog dialog(wxGetTopLevelParent(this), m_controller, preset);
+	if (dialog.ShowModal() != wxID_OK)
+		return;
+	if (const auto error = m_controller->set_mapping_expression(BalanceBoardController::kButtonId_Load, dialog.expression()))
+		report(wxString::FromUTF8(*error), true);
+	else
+		report(wxString::Format(_("Load: %s"), wxString::FromUTF8(dialog.expression())));
+	refresh_bindings();
+}
+
+void BalanceBoardInputPanel::on_mapping_action(MappingControl* control, MappingControl::Action action)
+{
+	// a single detected input would be "full weight only while pressed": the Weight fields open
+	// the expression editor instead (the presets write the usual forms)
+	const auto id = control->mapping();
+	if ((id == BalanceBoardController::kButtonId_Load || id == BalanceBoardController::kButtonId_LoadOffset)
+		&& action != MappingControl::Action::Menu && m_controller)
+	{
+		open_advanced(control);
+		return;
+	}
+	InputPanel::on_mapping_action(control, action);
 }

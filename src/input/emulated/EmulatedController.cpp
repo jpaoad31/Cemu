@@ -387,6 +387,15 @@ float EmulatedController::get_mapping_value(uint64 mapping) const
 	return it->second.value(DEVICES_LOCKED());
 }
 
+std::optional<float> EmulatedController::get_bound_value(uint64 mapping) const
+{
+	std::shared_lock lock(m_mutex);
+	const auto it = m_mappings.find(mapping);
+	if (it == m_mappings.cend() || it->second.empty() || !it->second.ok())
+		return std::nullopt;
+	return it->second.value(DEVICES_LOCKED());
+}
+
 bool EmulatedController::is_mapping_down(uint64 mapping) const
 {
 	std::shared_lock lock(m_mutex);

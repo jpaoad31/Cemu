@@ -8,6 +8,7 @@
 #include "input/emulated/VPADController.h"
 #include "input/emulated/WiimoteController.h"
 #include "input/emulated/BalanceBoardController.h"
+#include "input/emulated/BoardLoad.h"
 #include "input/api/RemoteGamePad/RemoteGamePadProtocol.h"
 #ifdef SUPPORTS_WIIMOTE
 #include "input/api/Wiimote/NativeWiimoteController.h"
@@ -87,7 +88,7 @@ namespace InputPresets
 			};
 		case EmulatedController::BalanceBoard:
 			return {
-				{"board_emulated", "Emulated: Keyboard/Mouse", "Centre of balance = the mouse over the TV window; P power, O step off/on."},
+				{"board_emulated", "Emulated: Keyboard/Mouse", "Centre of balance = the mouse over the TV window; P power, O step off/on; weight: hold Space = 60%, U jump, hold B bob."},
 				{"board_real", "Real board", "A connected Balance Board (through the bridge or Bluetooth)."},
 			};
 		case EmulatedController::Pro:
@@ -137,6 +138,8 @@ namespace InputPresets
 			return {
 				{BalanceBoardController::kButtonId_Power, key("P")},
 				{BalanceBoardController::kButtonId_StepOffToggle, key("O")},
+				// Weight: Space 60% while held, U jump, B bob (keys no other keyboard preset uses)
+				{BalanceBoardController::kButtonId_Load, BoardLoad::KeyboardDefaultLoad()},
 			};
 		default:
 			return {};

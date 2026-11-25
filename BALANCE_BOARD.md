@@ -91,6 +91,43 @@ The app is `bin/Cemu_release.app`.
    every change of on/off the board, and the first `WBCGetTGCWeight` results. The log is
    `~/Library/Application Support/Cemu/log.txt`. (Input API logging is very verbose.)
 
+## Bindable weight (branch `board-weight`)
+
+The emulated board's total weight can change while you play (bobbing, jumping). A **Weight** group on
+the board tab has two analogue controls with binding expressions (INPUT_REWORK.md "Expressions"),
+evaluated at every board read:
+
+- **Load (x weight)**: a multiplier on the Weight setting. **Unbound = 1** (full weight, as before).
+- **Load offset (kg)**: kilograms added. Unbound = 0.
+- Total on the board = clamp(Weight x Load + offset, 0, 250 kg); **Step off** still gives 0. The
+  centre of balance is unchanged (the load cells scale together). A binding that doesn't parse counts
+  as unbound. Real boards ignore both.
+
+Examples: `` 1 - 0.4 * `Space` `` (hold Space: 60%), `` 1 - 0.4 * `Space` + 0.5 * `B` `` (B: a landing,
+150%), `` 1 - `J` ``. Clicking a Weight field opens the expression editor (a single detected key would
+mean "full weight only while pressed"). **Presets** (buttons in the group; each writes a term into Load,
+added to "1" or to the current Load):
+
+| button | term (input and N chosen in the dialog, or Detect) |
+|---|---|
+| Hold: lighter by N% | `` - 0.4 * `Space` `` |
+| Hold: heavier by N% | `` + 0.5 * `B` `` |
+| Jump | `` - pulse(`U`, 0.3) + 0.5 * (pulse(`U`, 0.45) - pulse(`U`, 0.3)) ``: 0 for 0.3 s after the press, then 150% for 0.15 s, then back |
+| Bob while held | `` - 0.4 * `B` * abs(2 * timer(0.667) - 1) ``: 60..100% at 1.5 Hz (a triangle) while held |
+
+The dialog notes when the input is already bound to another board control (e.g. Space = Step off (hold)).
+**Live:** the Options column has a **Load** bar (0..200%) with "60% = 36.0 kg" (the total now).
+**Keyboard/Mouse defaults** (Default bindings, preset *Emulated: Keyboard/Mouse*): Load =
+`` 1 - 0.4 * `Space` `` + jump on **U** + bob on **B**; none of these is in another keyboard preset
+(GamePad uses IJKL, the Wii Remote X Z 1 2 = - H C Shift R, the board P O).
+
+Profiles: ids 120 (Load) and 121 (offset) in `<bindings>` like other controls; not written to the old
+`<mappings>`. Old profiles have no Load: full weight. Code: `input/emulated/BoardLoad.*` (ids, presets),
+`BalanceBoardMath::LoadedWeight`/`EmulatedSensorsRaw`, `BalanceBoardController::get_load`/`get_total_weight`,
+`EmulatedController::get_bound_value`, the panel's Weight group. Tests: `test_board_load` in
+`InputExpressionTest.cpp` (constants and arithmetic, clamping, jump and bob over time via
+`InputExpr::set_test_time`, load cells: total and centre of balance, step off, profile round trip).
+
 ## What was verified
 
 - The branch builds with no warnings in the new or changed files.

@@ -2,6 +2,7 @@
 
 #include <wx/panel.h>
 #include <wx/settings.h>
+#include <unordered_set>
 
 #include "input/emulated/EmulatedController.h"
 #include "input/api/Controller.h"
@@ -46,12 +47,15 @@ protected:
 	EmulatedControllerPtr m_controller;
 	std::vector<MappingControl*> m_controls;
 	std::unordered_map<uint64, wxString> m_labels;
+	// fields without the generic live bar (a panel shows their value itself, e.g. the board's Load)
+	std::unordered_set<uint64> m_no_live;
 
-private:
-	void on_mapping_action(MappingControl* control, MappingControl::Action action);
-	void show_menu(MappingControl* control);
+	virtual void on_mapping_action(MappingControl* control, MappingControl::Action action);
 	void open_advanced(MappingControl* control);
 	void report(const wxString& text, bool error = false);
+
+private:
+	void show_menu(MappingControl* control);
 
 	std::function<void(const wxString&, bool)> m_status_handler;
 	std::function<void()> m_devices_changed_handler;

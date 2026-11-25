@@ -129,6 +129,26 @@ namespace BalanceBoardMath
 		return {(1 + x) * (1 + y) * q, (1 + x) * (1 - y) * q, (1 - x) * (1 + y) * q, (1 - x) * (1 - y) * q};
 	}
 
+	double LoadedWeight(double weight, double load, double offset_kg, bool stepped_off)
+	{
+		if (stepped_off)
+			return 0.0;
+		if (!std::isfinite(load))
+			load = 1.0;
+		if (!std::isfinite(offset_kg))
+			offset_kg = 0.0;
+		return std::clamp(weight * load + offset_kg, 0.0, kMaxWeight);
+	}
+
+	std::array<uint16_t, kSensorCount> EmulatedSensorsRaw(double x, double y, double total_weight)
+	{
+		const auto sensors = CenterOfBalanceToSensors(x, y, total_weight);
+		std::array<uint16_t, kSensorCount> raw{};
+		for (int i = 0; i < kSensorCount; i++)
+			raw[i] = KgToRaw(sensors[i]);
+		return raw;
+	}
+
 	void SensorsToCenterOfBalance(const std::array<double, kSensorCount>& s, double& x, double& y)
 	{
 		const double right = s[kTopRight] + s[kBottomRight];
