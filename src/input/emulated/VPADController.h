@@ -65,6 +65,8 @@ public:
 		kButtonId_Turn_Left = MouseBindings::kTurnLeft,
 		kButtonId_Turn_Right = MouseBindings::kTurnRight,
 		kButtonId_Tilt_Hold = MouseBindings::kTiltHold,
+
+		kButtonId_Motion_Recentre = MouseBindings::kMotionRecentre,
 	};
 
 	using EmulatedController::EmulatedController;
@@ -153,5 +155,6 @@ private:
 	// emulated tilt (game thread)
 	glm::vec3 m_last_gyro_rotation{};
 	float m_turn = 0; // degrees
+	bool m_recentre_down = false;
 	std::chrono::steady_clock::time_point m_last_tilt{};
 };

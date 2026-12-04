@@ -181,6 +181,7 @@ out of the button loops):
 |---|---|---|---|
 | GamePad | Touch screen (up/down/left/right, touch) | `GamePad Cursor` half axes + `GamePad Left` | a Remote GamePad's own touch wins while the phone is touched |
 | GamePad | Emulated tilt (tilt up/down/left/right, turn left/right, hold to tilt) | `Cursor` half axes, `Wheel Up/Down`, hold = `Right` (the old right-drag tilt; 140 deg/s per turn input = 14 deg per notch) | a device with "Use motion" (SDL, DSU, Remote GamePad) wins |
+| GamePad | Motion → Heading (recentre, id 120) | none | on press, the device's heading becomes straight ahead (Remote GamePad attitude, SDL/DSU integration) and the emulated turn resets; see REMOTE_GAMEPAD.md |
 | Wii Remote | Pointer (IR) (up/down/left/right, hide, recenter) + settings centre X/Y, width/height, relative, auto-hide (saved as `<pointer>`) | `TV Cursor` half axes; A = `TV Left`, B = `TV Right` | a real Wii Remote's IR wins while it sees the bar |
 | Balance Board | Centre of balance (front/back/left/right) | `TV Cursor` half axes | none bound = centred (no more mouse fallback) |
 

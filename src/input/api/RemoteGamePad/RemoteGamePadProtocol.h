@@ -18,8 +18,9 @@ namespace RemoteGamePad
 	constexpr uint8_t kVersion = 1;
 	// minor revision, announced in HELLO; 1.1 appends press counters to INPUT, 1.2 adds the media
 	// port (GamePad video to the phone, the phone's camera and microphone to the host), 1.3 the
-	// GamePad speaker audio to the phone (PAD_AUDIO)
-	constexpr uint16_t kMinorVersion = 3;
+	// GamePad speaker audio to the phone (PAD_AUDIO), 1.4 the motion sample timestamp, a recentre
+	// counter and the heading source to INPUT (the orientation is used for the GamePad attitude)
+	constexpr uint16_t kMinorVersion = 4;
 	constexpr uint16_t kDefaultPort = 26770;
 	constexpr size_t kHeaderSize = 12;
 	constexpr size_t kMaxPacketSize = 1400;
@@ -184,6 +185,15 @@ namespace RemoteGamePad
 	constexpr size_t kInputPacketSize = kHeaderSize + kInputPayloadSize; // 100 (1.0)
 	// 1.1: + u8 press_count[18], u8 touch_count, u8 reserved
 	constexpr size_t kInputPacketSizeV11 = kInputPacketSize + 20;      // 120
+	// 1.4: + u64 motion sample timestamp, u8 recentre counter, u8 motion info, u16 reserved
+	constexpr size_t kInputPacketSizeV14 = kInputPacketSizeV11 + 12;   // 132
+
+	// 1.4 motion info (INPUT): the phone's heading source
+	enum MotionHeading : uint8_t
+	{
+		kHeadingGyro = 0,    // gyro only (CoreMotion xArbitraryZVertical)
+		kHeadingCompass = 1, // compass-assisted (xArbitraryCorrectedZVertical)
+	};
 
 	struct Input
 	{
@@ -195,15 +205,23 @@ namespace RemoteGamePad
 		float touch_x = 0, touch_y = 0;       // 0..1, origin top-left of the GamePad screen
 		std::array<float, 3> gyro{};          // rad/s, GamePad frame
 		std::array<float, 3> accel{};         // g, GamePad frame, CoreMotion sign (face up = z -1)
-		std::array<float, 4> orientation{1, 0, 0, 0}; // w,x,y,z, informational
+		std::array<float, 4> orientation{1, 0, 0, 0}; // w,x,y,z: GamePad frame -> Z-up reference frame
 		// 1.1: wrapping counters of presses per button bit and of touch-downs, so a press shorter
 		// than a packet interval (or in a lost packet) is still seen
 		bool has_counts = false;
 		std::array<uint8_t, kButtonCount> press_count{};
 		uint8_t touch_count = 0;
+		// 1.4: the motion sample's own timestamp (same clock as timestamp_us; 0: none), a counter
+		// the phone bumps for "Recentre" (and when its motion reference restarts), its heading source
+		bool has_motion_ext = false;
+		uint64_t motion_timestamp_us = 0;
+		uint8_t recentre_count = 0;
+		uint8_t heading = kHeadingGyro;
 
 		bool touch_down() const { return flags & kFlagTouchDown; }
 		bool motion_valid() const { return flags & kFlagMotionValid; }
+		// the orientation is the phone's gravity-anchored attitude (normalised by ParseInput)
+		bool orientation_valid() const { return (flags & kFlagMotionValid) && (flags & kFlagOrientationValid); }
 	};
 
 	// Press latch: a press (button or touch-down) that started since the last game read is reported

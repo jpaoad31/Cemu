@@ -165,8 +165,7 @@ void RemoteGamePadControllerProvider::handle_packet(const uint8_t* data, size_t 
 				m_client_id = hello->client_id;
 				m_client = sender;
 				m_have_seq = false;
-				m_last_motion_ts = 0;
-				m_motion_handler = {};
+				m_motion.Reset();
 				m_gaps.clear();
 			}
 			m_status.phone_name = hello->device_name;
@@ -196,7 +195,7 @@ void RemoteGamePadControllerProvider::handle_packet(const uint8_t* data, size_t 
 			m_client = sender;
 			m_status.address = sender.address;
 			m_have_seq = false;
-			m_last_motion_ts = 0;
+			m_motion.ResetTiming();
 			m_gaps.clear();
 		}
 		// drop late (reordered) packets
@@ -221,19 +220,14 @@ void RemoteGamePadControllerProvider::handle_packet(const uint8_t* data, size_t 
 		m_pending_ack.host_receive_us = host_now_us();
 		m_ack_pending = true;
 
-		if (input->motion_valid())
-		{
-			if (m_last_motion_ts != 0 && input->timestamp_us > m_last_motion_ts)
-			{
-				float dt = (float)(input->timestamp_us - m_last_motion_ts) / 1000000.0f;
-				dt = std::min(dt, 0.1f); // after a gap, don't integrate a huge step
-				const auto m = ToMotionHandlerFrame(input->gyro, input->accel);
-				m_motion_handler.processMotionSample(dt, m.gx, m.gy, m.gz, m.ax, m.ay, m.az);
-				m_state.motion = m_motion_handler.getMotionSample();
-			}
-			if (input->timestamp_us > m_last_motion_ts || input->timestamp_us + 10000000 < m_last_motion_ts)
-				m_last_motion_ts = input->timestamp_us; // forward, or the sender's clock restarted
-		}
+		// motion: the phone's attitude when it sends one (no drift), else the integrated gyro
+		// (RemoteGamePadMotion.h)
+		if (m_motion.OnInput(*input))
+			m_state.motion = m_motion.sample();
+		m_status.motion_mode = m_motion.mode();
+		m_status.heading_known = m_motion.has_heading_info();
+		m_status.heading = m_motion.heading();
+		m_status.recentres = m_motion.recentres();
 		break;
 	}
 	case MsgType::Bye:
@@ -350,6 +344,12 @@ RemoteGamePadControllerProvider::Status RemoteGamePadControllerProvider::get_sta
 	return status;
 }
 
+void RemoteGamePadControllerProvider::recentre_motion()
+{
+	std::scoped_lock lock(m_mutex);
+	m_motion.RequestRecentre();
+}
+
 std::string RemoteGamePadControllerProvider::get_status_text() const
 {
 	const auto s = get_status();
@@ -367,6 +367,13 @@ std::string RemoteGamePadControllerProvider::get_status_text() const
 	const auto touch = s.touch ? fmt::format(", touch {:.3f},{:.3f}", s.touch_x, s.touch_y) : std::string();
 	auto text = fmt::format("Listening on {}. Connected: {} ({})\n{:.0f} packets/s, longest gap {:.0f} ms (last 3 s)\nHeld: {}{}",
 		s.transport, name, s.address, s.packet_rate, s.max_gap_ms, RemoteGamePad::ButtonNames(s.buttons), touch);
+	using Mode = RemoteGamePad::MotionTracker::Mode;
+	if (s.motion_mode == Mode::Attitude)
+		text += fmt::format("\nMotion: the phone's attitude{}, recentred {}x",
+			!s.heading_known ? "" : s.heading == RemoteGamePad::kHeadingCompass ? " (heading: compass-assisted)" : " (heading: gyro only)",
+			s.recentres);
+	else if (s.motion_mode == Mode::Integrate)
+		text += "\nMotion: gyro integrated by Cemu (the phone sends no attitude)";
 	if (MediaPortHere())
 		text += "\n" + RemoteGamePad::Media::StatusText();
 	return text;

@@ -75,6 +75,7 @@ public:
 	ControllerState get_state(uint8_t index) const;
 	ControllerState get_prev_state(uint8_t index) const;
 	MotionSample get_motion_sample(uint8_t index) const;
+	void recentre_motion(uint8_t index);
 
 	std::array<bool, kMaxClients> wait_update(const std::array<uint8_t, kMaxClients>& indices, size_t timeout) const;
 	bool wait_update(uint8_t index, uint32_t packet_index, size_t timeout) const;

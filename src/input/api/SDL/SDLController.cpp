@@ -113,6 +113,12 @@ MotionSample SDLController::get_motion_sample()
 	return {};
 }
 
+void SDLController::recentre_motion()
+{
+	if (has_motion())
+		m_provider->recentre_motion(m_diid);
+}
+
 std::string SDLController::get_button_name(uint64 button) const
 {
 	if (const char* name = SDL_GetGamepadStringForButton((SDL_GamepadButton)button))

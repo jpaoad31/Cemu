@@ -120,6 +120,9 @@ public:
 	bool use_motion() { return has_motion() && m_settings.motion; }
 	virtual bool has_motion() { return false; }
 	virtual MotionSample get_motion_sample() { return {}; }
+	// fork: the emulated GamePad's "recentre" binding: the device's current heading becomes
+	// straight ahead (tilt unchanged)
+	virtual void recentre_motion() {}
 
 	virtual bool has_position() { return false; }
 	virtual glm::vec2 get_position() { return {}; }

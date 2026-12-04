@@ -1,9 +1,11 @@
 // Standalone check of the Remote GamePad protocol parser (not part of the CMake build: Cemu has no test target).
 // Build and run from the repository root:
-//   clang++ -std=c++20 -Wall -I src src/input/api/RemoteGamePad/RemoteGamePadProtocolTest.cpp src/input/api/RemoteGamePad/RemoteGamePadProtocol.cpp \
-//     src/input/api/RemoteGamePad/RemoteGamePadMediaCore.cpp -o /tmp/rgtest && /tmp/rgtest
+//   clang++ -std=c++20 -Wall -I src/input/api/RemoteGamePad/test_include -I src src/input/api/RemoteGamePad/RemoteGamePadProtocolTest.cpp \
+//     src/input/api/RemoteGamePad/RemoteGamePadProtocol.cpp src/input/api/RemoteGamePad/RemoteGamePadMediaCore.cpp -o /tmp/rgtest && /tmp/rgtest
+// (test_include stands in for util/helpers/helpers.h, which the motion code's quaternion.h includes.)
 #include "input/api/RemoteGamePad/RemoteGamePadProtocol.h"
 #include "input/api/RemoteGamePad/RemoteGamePadMediaCore.h"
+#include "input/api/RemoteGamePad/RemoteGamePadMotion.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,6 +14,8 @@ using namespace RemoteGamePad;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 static bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) < eps; }
+
+static void test_motion_attitude();
 
 int main()
 {
@@ -596,6 +600,297 @@ int main()
 		CHECK(j.underruns() == 1 && j.buffered() == 0);
 	}
 
+	test_motion_attitude();
+
 	printf(fails ? "%d FAILED\n" : "all passed\n", fails);
 	return fails ? 1 : 0;
+}
+
+// --- motion: the phone's attitude vs integrating the gyro (protocol 1.4, RemoteGamePadMotion.h)
+namespace
+{
+	using namespace MotionAttitude;
+	using AQuat = MotionAttitude::Quat;
+	constexpr float kDeg = kPi / 180;
+
+	// one simulated phone at 100 Hz: the true attitude (GamePad frame -> Z-up reference) and what the
+	// phone sends for it
+	struct Phone
+	{
+		AQuat qg{};          // truth
+		uint64_t t = 5000000;
+		uint8_t recentre = 0;
+		std::array<float, 3> bias{}; // added to the gyro the phone sends
+
+		// turn by body rate w (rad/s, GamePad frame) for dt
+		void turn_body(Vec w, float dt)
+		{
+			const float a = std::sqrt(w.x * w.x + w.y * w.y + w.z * w.z);
+			if (a > 0)
+				qg = Normalized(Mul(qg, AxisAngle(a * dt, w.x / a, w.y / a, w.z / a)));
+		}
+		// body rate of a turn about the reference vertical at rate r
+		Vec vertical_rate(float r) const { return Rotate(Conj(qg), {0, 0, r}); }
+
+		Input packet(Vec w, bool attitude) const
+		{
+			Input in;
+			in.timestamp_us = t;
+			in.flags = kFlagMotionValid | (attitude ? kFlagOrientationValid : 0);
+			in.gyro = {w.x + bias[0], w.y + bias[1], w.z + bias[2]};
+			const Vec g = Rotate(Conj(qg), {0, 0, -1}); // CoreMotion sign: gravity, pointing down
+			in.accel = {g.x, g.y, g.z};
+			in.orientation = {qg.w, qg.x, qg.y, qg.z};
+			in.has_counts = true;
+			in.has_motion_ext = attitude;
+			in.motion_timestamp_us = t;
+			in.recentre_count = recentre;
+			return in;
+		}
+	};
+
+	AQuat q_of(const MotionTracker& m) { return m.quaternion(); }
+	float deg(float rad) { return rad / kDeg; }
+}
+
+static void test_motion_attitude()
+{
+	// --- frames: lying face up, top edge away from the player = Mahony's start pose = dir identity,
+	// whatever the phone's (arbitrary) reference heading
+	for (float heading : {0.0f, 0.7f, -2.5f})
+	{
+		Phone p;
+		p.qg = AxisAngle(heading, 0, 0, 1);
+		MotionTracker m;
+		CHECK(m.OnInput(p.packet({}, true)));
+		CHECK(m.mode() == MotionTracker::Mode::Attitude);
+		const AQuat q = q_of(m);
+		CHECK(near(std::fabs(q.w), std::sqrt(0.5), 1e-4) && near(std::fabs(q.x), std::sqrt(0.5), 1e-4) && near(q.w * q.x, 0.5, 1e-4));
+		MotionSample s = m.sample();
+		float dir[9];
+		s.getVPADAttitudeMatrix(dir);
+		for (int i = 0; i < 9; ++i)
+			CHECK(near(dir[i], (i % 4 == 0) ? 1.0 : 0.0, 2e-3));
+	}
+
+	// --- the attitude path equals what the old gyro path (Mahony) computes for the same true motion
+	// (no bias): same frames, same gyro signs. Turns about each GamePad axis and the vertical.
+	{
+		Phone p;
+		p.qg = AxisAngle(1.1f, 0, 0, 1);
+		MotionTracker att, gyro;
+		att.OnInput(p.packet({}, true));
+		gyro.OnInput(p.packet({}, false));
+		const Vec moves[] = {{0.8f, 0, 0}, {0, 0.7f, 0}, {0, 0, 0.9f}, {-0.5f, 0.3f, 0}};
+		float worst = 0;
+		for (const Vec& w0 : moves)
+		{
+			for (int i = 0; i < 100; ++i) // 1 s each
+			{
+				p.turn_body(w0, 0.01f);
+				p.t += 10000;
+				att.OnInput(p.packet(w0, true));
+				gyro.OnInput(p.packet(w0, false));
+			}
+			for (int i = 0; i < 100; ++i) // and about the vertical
+			{
+				const Vec w = p.vertical_rate(0.6f);
+				p.turn_body(w, 0.01f);
+				p.t += 10000;
+				att.OnInput(p.packet(w, true));
+				gyro.OnInput(p.packet(w, false));
+			}
+			MotionSample a = att.sample(), g = gyro.sample();
+			float da[9], dg[9];
+			a.getVPADAttitudeMatrix(da);
+			g.getVPADAttitudeMatrix(dg);
+			for (int i = 0; i < 9; ++i)
+				worst = std::max(worst, std::fabs(da[i] - dg[i]));
+			// gyro and accel go to the game the same way in both modes
+			float ga[3], gg[3], aa[3], ag[3];
+			a.getVPADGyroChange(ga); g.getVPADGyroChange(gg);
+			a.getVPADAccelerometer(aa); g.getVPADAccelerometer(ag);
+			for (int k = 0; k < 3; ++k)
+				CHECK(near(ga[k], gg[k], 1e-4) && near(aa[k], ag[k], 1e-4));
+		}
+		printf("motion: attitude path vs Mahony after 8 s of turns: max dir difference %.4f\n", worst);
+		CHECK(worst < 0.03f);
+	}
+
+	// --- drift: 10 minutes at 100 Hz, the pad held still at a typical angle (top edge 35 degrees up),
+	// the gyro with a constant bias. Pure integration drifts without bound; the attitude path uses
+	// the phone's gravity-anchored attitude and stays exact.
+	{
+		Phone p;
+		p.qg = Mul(AxisAngle(0.4f, 0, 0, 1), AxisAngle(35 * kDeg, 1, 0, 0));
+		p.bias = {0.01f, -0.02f, 0.015f}; // rad/s (0.6, 1.1, 0.9 deg/s)
+		MotionTracker att, mahony;
+		att.OnInput(p.packet({}, true));
+		mahony.OnInput(p.packet({}, false));
+		const AQuat truth = q_of(att);
+		AQuat integ = truth; // pure integration, from the true start
+		float att_tilt = 0, att_yaw = 0, integ_tilt_1min = 0, integ_tilt = 0;
+		for (int i = 1; i <= 60000; ++i)
+		{
+			p.t += 10000;
+			const Input in = p.packet({}, true);
+			att.OnInput(in);
+			Input old = in; // the same phone without an attitude: Cemu integrates (Mahony)
+			old.flags = kFlagMotionValid;
+			mahony.OnInput(old);
+			const auto h = ToMotionHandlerFrame(in.gyro, in.accel);
+			const float a = std::sqrt(h.gx * h.gx + h.gy * h.gy + h.gz * h.gz);
+			integ = Normalized(Mul(integ, AxisAngle(a * 0.01f, h.gx / a, h.gy / a, h.gz / a)));
+			att_tilt = std::max(att_tilt, TiltError(truth, q_of(att)));
+			att_yaw = std::max(att_yaw, std::fabs(YawError(truth, q_of(att))));
+			integ_tilt = std::max(integ_tilt, TiltError(truth, integ));
+			if (i == 6000)
+				integ_tilt_1min = integ_tilt;
+		}
+		printf("motion: 10 min, constant gyro bias: attitude path max tilt error %.4f deg, yaw %.4f deg; "
+			"pure integration tilt %.1f deg after 1 min, max %.1f deg; Mahony (old path) at the end tilt %.2f deg, yaw %.2f deg\n",
+			deg(att_tilt), deg(att_yaw), deg(integ_tilt_1min), deg(integ_tilt),
+			deg(TiltError(truth, q_of(mahony))), deg(YawError(truth, q_of(mahony))));
+		CHECK(att_tilt < 0.05f * kDeg && att_yaw < 0.05f * kDeg);
+		CHECK(integ_tilt_1min > 20 * kDeg);
+	}
+
+	// --- the drift the old path had with this phone: CoreMotion's rate is already bias-corrected,
+	// but Mahony's bias estimate averages every sample below 0.35 rad/s, motion included. Slow turns
+	// one way (0.2 rad/s) and quick turns back (2 rad/s) for 10 minutes leave a false "bias" that is
+	// subtracted forever: the heading creeps. The attitude path ends where it started.
+	{
+		Phone p;
+		p.qg = Mul(AxisAngle(-1.3f, 0, 0, 1), AxisAngle(30 * kDeg, 1, 0, 0));
+		MotionTracker att, mahony;
+		Input first = p.packet({}, true);
+		att.OnInput(first);
+		first.flags = kFlagMotionValid;
+		mahony.OnInput(first);
+		const AQuat truth = q_of(att);
+		auto step = [&](float rate) {
+			const Vec w = p.vertical_rate(rate);
+			p.turn_body(w, 0.01f);
+			p.t += 10000;
+			Input in = p.packet(w, true);
+			att.OnInput(in);
+			in.flags = kFlagMotionValid;
+			mahony.OnInput(in);
+		};
+		for (int cycle = 0; cycle < 109; ++cycle) // 5.5 s per cycle, 10 min
+		{
+			for (int i = 0; i < 500; ++i)
+				step(0.2f); // 1 rad left, slowly
+			for (int i = 0; i < 50; ++i)
+				step(-2.0f); // and back, quickly
+		}
+		for (int i = 0; i < 100; ++i)
+			step(0); // still
+		const float m_yaw = YawError(truth, q_of(mahony)), a_yaw = YawError(truth, q_of(att));
+		printf("motion: 10 min of slow turns / quick returns: heading error old path (Mahony) %.1f deg, attitude path %.4f deg\n",
+			deg(m_yaw), deg(a_yaw));
+		CHECK(std::fabs(a_yaw) < 0.05f * kDeg && TiltError(truth, q_of(att)) < 0.05f * kDeg);
+		CHECK(std::fabs(m_yaw) > 5 * kDeg); // the old behaviour, documented
+	}
+
+	// --- recentre: the phone's counter, or Cemu's binding, makes the current heading straight ahead;
+	// tilt is unchanged
+	{
+		Phone p;
+		p.qg = AxisAngle(0.3f, 0, 0, 1);
+		MotionTracker m;
+		m.OnInput(p.packet({}, true));
+		const AQuat start = q_of(m);
+		// turn 70 degrees about the vertical, tilt the top edge up 20
+		p.qg = Mul(AxisAngle(70 * kDeg, 0, 0, 1), p.qg);
+		p.qg = Mul(p.qg, AxisAngle(20 * kDeg, 1, 0, 0));
+		p.t += 10000;
+		m.OnInput(p.packet({}, true));
+		const AQuat turned = q_of(m);
+		CHECK(near(deg(YawError(start, turned)), -70, 0.1)); // handler world is Z down: a left turn is negative
+		// the old gyro-path recentre (RecentreHandlerYaw) agrees with the anchor's
+		const AQuat r1 = RecentreHandlerYaw(turned);
+		p.recentre++; // the phone's Recentre button
+		p.t += 10000;
+		m.OnInput(p.packet({}, true));
+		const AQuat r = q_of(m);
+		CHECK(std::fabs(YawError(start, r)) < 0.01f * kDeg);
+		CHECK(near(TiltError(turned, r), 0, 1e-4));
+		CHECK(near(deg(TiltError(start, r)), 20, 0.05));
+		CHECK(near(std::fabs(r.w * r1.w + r.x * r1.x + r.y * r1.y + r.z * r1.z), 1, 1e-5));
+		CHECK(m.recentres() == 2);
+		// further motion is relative to the new reference
+		p.qg = Mul(AxisAngle(-15 * kDeg, 0, 0, 1), p.qg);
+		p.t += 10000;
+		m.OnInput(p.packet({}, true));
+		CHECK(near(deg(YawError(start, q_of(m))), 15, 0.1));
+		// a recentre from Cemu (binding)
+		m.RequestRecentre();
+		p.t += 10000;
+		m.OnInput(p.packet({}, true));
+		CHECK(std::fabs(YawError(start, q_of(m))) < 0.01f * kDeg);
+		// held upright (screen facing the player): "straight ahead" is into the screen
+		Phone u;
+		u.qg = Mul(AxisAngle(2.0f, 0, 0, 1), AxisAngle(90 * kDeg, 1, 0, 0));
+		MotionTracker mu;
+		mu.OnInput(u.packet({}, true));
+		MotionSample su = mu.sample();
+		float dir[9];
+		su.getVPADAttitudeMatrix(dir);
+		// the captured "tilt up 90 degrees" matrix in MotionSample.h: rows (1,0,0) (0,0,-1) (0,1,0)
+		const float want[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
+		for (int i = 0; i < 9; ++i)
+			CHECK(near(dir[i], want[i], 2e-3));
+		// the gyro path's recentre
+		Phone g;
+		g.qg = AxisAngle(0.3f, 0, 0, 1);
+		MotionTracker mg;
+		mg.OnInput(g.packet({}, false));
+		for (int i = 0; i < 100; ++i)
+		{
+			const Vec w = g.vertical_rate(1.0f);
+			g.turn_body(w, 0.01f);
+			g.t += 10000;
+			mg.OnInput(g.packet(w, false));
+		}
+		CHECK(near(deg(YawError(start, q_of(mg))), -deg(1.0f), 1.0));
+		mg.RequestRecentre();
+		g.t += 10000;
+		mg.OnInput(g.packet({}, false));
+		CHECK(std::fabs(YawError(start, q_of(mg))) < 0.1f * kDeg);
+	}
+
+	// --- protocol 1.4: round trip, older packets, a bad quaternion
+	{
+		Input in;
+		in.timestamp_us = 123;
+		in.flags = kFlagMotionValid | kFlagOrientationValid;
+		in.orientation = {0, 0, 0, 1.5f}; // not unit: normalised
+		in.has_counts = true;
+		in.has_motion_ext = true;
+		in.motion_timestamp_us = 0x1122334455667788ull;
+		in.recentre_count = 7;
+		in.heading = kHeadingCompass;
+		auto pkt = BuildInput(1, in);
+		CHECK(pkt.size() == kInputPacketSizeV14 && pkt.size() == 132);
+		CHECK(pkt[120] == 0x88 && pkt[127] == 0x11 && pkt[128] == 7 && pkt[129] == 1);
+		auto o = ParseInput(pkt.data(), pkt.size());
+		CHECK(o && o->has_motion_ext && o->motion_timestamp_us == in.motion_timestamp_us && o->recentre_count == 7);
+		CHECK(o && o->heading == kHeadingCompass && o->orientation_valid() && near(o->orientation[3], 1));
+		// a 1.1 packet (120 bytes): no extension; its attitude is still used
+		in.has_motion_ext = false;
+		pkt = BuildInput(2, in);
+		CHECK(pkt.size() == kInputPacketSizeV11);
+		o = ParseInput(pkt.data(), pkt.size());
+		CHECK(o && !o->has_motion_ext && o->orientation_valid());
+		// NaN / zero quaternion: orientation invalid, motion still valid (gyro path)
+		in.orientation = {std::numeric_limits<float>::quiet_NaN(), 0, 0, 0};
+		pkt = BuildInput(3, in);
+		o = ParseInput(pkt.data(), pkt.size());
+		CHECK(o && o->motion_valid() && !o->orientation_valid() && o->orientation[0] == 1);
+		in.orientation = {0, 0, 0, 0};
+		pkt = BuildInput(4, in);
+		o = ParseInput(pkt.data(), pkt.size());
+		CHECK(o && !o->orientation_valid());
+	}
 }

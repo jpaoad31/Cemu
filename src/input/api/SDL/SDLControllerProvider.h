@@ -23,6 +23,7 @@ public:
 	int get_index(size_t guid_index, const SDL_GUID& guid) const;
 
 	MotionSample motion_sample(SDL_JoystickID diid);
+	void recentre_motion(SDL_JoystickID diid);
 
 	// exposed for manual event handling on macOS
 #if BOOST_OS_MACOS

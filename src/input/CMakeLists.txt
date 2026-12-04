@@ -19,6 +19,7 @@ add_library(CemuInput
 	api/DSU/DSUMessages.cpp
 	api/RemoteGamePad/RemoteGamePadProtocol.h
 	api/RemoteGamePad/RemoteGamePadProtocol.cpp
+	api/RemoteGamePad/RemoteGamePadMotion.h
 	api/RemoteGamePad/RemoteGamePadControllerProvider.h
 	api/RemoteGamePad/RemoteGamePadControllerProvider.cpp
 	api/RemoteGamePad/RemoteGamePadController.h

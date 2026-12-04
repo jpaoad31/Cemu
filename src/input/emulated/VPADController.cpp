@@ -263,6 +263,16 @@ void VPADController::update_touch(VPADStatus_t& status)
 
 void VPADController::update_motion(VPADStatus_t& status)
 {
+	// fork: "recentre" (the Motion group): when pressed, the device's current heading becomes
+	// straight ahead (the Remote GamePad's attitude reference, or the integrated heading of SDL/DSU)
+	const bool recentre = is_mapping_down(kButtonId_Motion_Recentre);
+	if (recentre && !m_recentre_down)
+	{
+		recentre_motion();
+		m_turn = 0; // and the emulated tilt's turn
+	}
+	m_recentre_down = recentre;
+
 	if (has_motion())
 	{
 		auto motionSample = get_motion_data();
@@ -396,6 +406,7 @@ std::string_view VPADController::get_button_name(ButtonId id)
 	case kButtonId_Turn_Left: return TR_NOOP("turn left");
 	case kButtonId_Turn_Right: return TR_NOOP("turn right");
 	case kButtonId_Tilt_Hold: return TR_NOOP("hold to tilt");
+	case kButtonId_Motion_Recentre: return TR_NOOP("recentre");
 	default:
 		cemu_assert_debug(false);
 		return "";
