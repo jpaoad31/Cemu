@@ -62,6 +62,11 @@ MotionSample DSUController::get_motion_sample()
 	return m_provider->get_motion_sample(m_index);
 }
 
+void DSUController::recentre_motion()
+{
+	m_provider->recentre_motion(m_index);
+}
+
 bool DSUController::has_position()
 {
 	const auto state = m_provider->get_state(m_index);

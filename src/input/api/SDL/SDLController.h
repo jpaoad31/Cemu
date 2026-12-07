@@ -30,6 +30,7 @@ public:
 	void stop_rumble() override;
 
 	MotionSample get_motion_sample() override;
+	void recentre_motion() override;
 
 	std::string get_button_name(uint64 button) const override;
 	const SDL_GUID& get_guid() const { return m_guid; }

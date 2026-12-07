@@ -62,6 +62,8 @@ public:
 
 	bool has_motion() const;
 	MotionSample get_motion_data() const;
+	// fork: the device's motion heading becomes straight ahead (the GamePad's "recentre" binding)
+	void recentre_motion() const;
 
 	// some controllers (nunchuck) provide extra motion data
 	bool has_second_motion() const;

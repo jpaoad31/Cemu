@@ -95,6 +95,11 @@ VPADInputPanel::VPADInputPanel(wxWindow* parent)
 	m_motion = new wxValueBars(motion->GetStaticBox(), {_("Accel X"), _("Accel Y"), _("Accel Z"), _("Gyro X"), _("Gyro Y"), _("Gyro Z")});
 	m_motion->SetToolTip(_("From a device with \"Use motion\" on (SDL, DSU, Remote GamePad; in the device's Settings). It wins over the emulated tilt."));
 	motion->Add(m_motion, 0, wxEXPAND | wxALL, gap);
+	auto* recentre = create_group(motion->GetStaticBox(), _("Heading"), {
+		{V::kButtonId_Motion_Recentre, name(V::kButtonId_Motion_Recentre)},
+	});
+	recentre->GetStaticBox()->SetToolTip(_("\"recentre\": when pressed, the way the GamePad (the phone, or an SDL/DSU pad with motion) points now becomes straight ahead; tilt stays as it is. The Remote GamePad app also has a Recentre button."));
+	motion->Add(recentre, 0, wxEXPAND | wxALL, gap);
 	auto* tilt = create_group(motion->GetStaticBox(), _("Emulated tilt (when the device gives no motion)"), {
 		{V::kButtonId_Tilt_Up, name(V::kButtonId_Tilt_Up)}, {V::kButtonId_Tilt_Down, name(V::kButtonId_Tilt_Down)},
 		{V::kButtonId_Tilt_Left, name(V::kButtonId_Tilt_Left)}, {V::kButtonId_Tilt_Right, name(V::kButtonId_Tilt_Right)},

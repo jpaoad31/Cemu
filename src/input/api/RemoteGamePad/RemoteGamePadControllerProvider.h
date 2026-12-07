@@ -3,7 +3,7 @@
 #include "input/api/ControllerProvider.h"
 #include "input/api/RemoteGamePad/RemoteGamePadProtocol.h"
 #include "input/api/RemoteGamePad/RemoteGamePadTransport.h"
-#include "input/motion/MotionHandler.h"
+#include "input/api/RemoteGamePad/RemoteGamePadMotion.h"
 
 #include <deque>
 
@@ -66,6 +66,11 @@ public:
 		uint32 buttons = 0;
 		bool touch = false;
 		float touch_x = 0, touch_y = 0;
+		// motion: the phone's attitude or the integrated gyro; its heading source (1.4)
+		RemoteGamePad::MotionTracker::Mode motion_mode = RemoteGamePad::MotionTracker::Mode::None;
+		bool heading_known = false;
+		uint8 heading = 0;
+		uint32 recentres = 0;
 	};
 
 	RemoteGamePadControllerProvider();
@@ -86,6 +91,8 @@ public:
 	void consume_latch(uint32 buttons, bool touch, uint32 touch_latch_seq);
 	Status get_status() const;
 	std::string get_status_text() const;
+	// the "recentre" binding: the phone's current heading becomes straight ahead
+	void recentre_motion();
 
 private:
 	void reader_thread();
@@ -109,8 +116,7 @@ private:
 	uint32 m_client_id = 0;
 	bool m_have_seq = false;
 	uint32 m_last_seq = 0;
-	uint64 m_last_motion_ts = 0;
-	WiiUMotionHandler m_motion_handler{};
+	RemoteGamePad::MotionTracker m_motion{};
 	RemoteGamePad::PressLatch m_latch; // see State
 	// packet rate and gaps
 	std::chrono::steady_clock::time_point m_rate_window_start{};

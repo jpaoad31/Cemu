@@ -1,6 +1,7 @@
 #include "input/api/RemoteGamePad/RemoteGamePadProtocol.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace RemoteGamePad
@@ -142,6 +143,13 @@ namespace RemoteGamePad
 				in.press_count[i] = p[88 + i];
 			in.touch_count = p[88 + kButtonCount];
 		}
+		if (h->length >= kInputPacketSizeV14)
+		{
+			in.has_motion_ext = true;
+			in.motion_timestamp_us = rd64(p + 108);
+			in.recentre_count = p[116];
+			in.heading = p[117];
+		}
 
 		// sanitise: a bad float must not reach the emulator
 		float* all[] = {&in.lx, &in.ly, &in.rx, &in.ry, &in.zl, &in.zr, &in.touch_x, &in.touch_y};
@@ -164,6 +172,27 @@ namespace RemoteGamePad
 				in.gyro = {};
 				in.accel = {};
 				break;
+			}
+		}
+		// the attitude: finite and roughly unit length (then normalised), else not used
+		{
+			bool ok = true;
+			float n2 = 0;
+			for (float f : in.orientation)
+			{
+				ok = ok && clean(f);
+				n2 += ok ? f * f : 0;
+			}
+			if (ok && n2 > 0.25f && n2 < 4.0f)
+			{
+				const float inv = 1.0f / std::sqrt(n2);
+				for (float& f : in.orientation)
+					f *= inv;
+			}
+			else
+			{
+				in.flags &= ~kFlagOrientationValid;
+				in.orientation = {1, 0, 0, 0};
 			}
 		}
 		return in;
@@ -248,6 +277,13 @@ namespace RemoteGamePad
 				wr8(b, c);
 			wr8(b, in.touch_count);
 			wr8(b, 0);
+			if (in.has_motion_ext)
+			{
+				wr64(b, in.motion_timestamp_us);
+				wr8(b, in.recentre_count);
+				wr8(b, in.heading);
+				wr16(b, 0);
+			}
 		}
 		finish(b);
 		return b;

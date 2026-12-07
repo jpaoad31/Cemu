@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <cmath>
+#include <cstdint>
 #include "util/math/quaternion.h"
 
 class MahonySensorFusion
@@ -48,6 +49,21 @@ public:
 		m_imuQ += (m_imuQ * Quaternionf(0.0f, gv.x, gv.y, gv.z));
 		m_imuQ.NormalizeXYZW();
 		updateOrientationAngles();
+	}
+
+	// fork: the orientation from elsewhere (a device's own attitude, or a recentred one); the
+	// angles keep their winding count unless resetWinding
+	void setQuaternion(float w, float x, float y, float z, bool resetWinding = false)
+	{
+		m_imuQ.Assign(w, x, y, z);
+		m_imuQ.NormalizeXYZW();
+		if (resetWinding)
+		{
+			calcOrientation();
+			m_rollWinding = m_pitchWinding = m_yawWinding = 0;
+		}
+		else
+			updateOrientationAngles();
 	}
 
 	float getRollRadians()
@@ -161,5 +177,5 @@ private:
 		// gyro bias
 		float m_gyroBias[3]{};
 		double m_gyroTotalSum[3]{};
-		uint64 m_gyroTotalSampleCount{};
+		uint64_t m_gyroTotalSampleCount{};
 };

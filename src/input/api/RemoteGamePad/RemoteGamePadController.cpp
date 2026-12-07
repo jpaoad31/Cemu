@@ -103,6 +103,11 @@ MotionSample RemoteGamePadController::get_motion_sample()
 	return m_provider->get_state().motion;
 }
 
+void RemoteGamePadController::recentre_motion()
+{
+	m_provider->recentre_motion();
+}
+
 RemoteGamePadControllerProvider::State RemoteGamePadController::read_state() const
 {
 	std::scoped_lock lock(m_read_mutex);

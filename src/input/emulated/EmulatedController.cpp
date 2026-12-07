@@ -133,6 +133,13 @@ MotionSample EmulatedController::get_motion_data() const
 	return {};
 }
 
+void EmulatedController::recentre_motion() const
+{
+	std::shared_lock lock(m_mutex);
+	if (m_device && m_device->use_motion())
+		m_device->recentre_motion();
+}
+
 bool EmulatedController::has_second_motion() const
 {
 	// a Wii Remote's Nunchuk

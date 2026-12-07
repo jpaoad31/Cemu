@@ -113,6 +113,17 @@ MotionSample SDLControllerProvider::motion_sample(SDL_JoystickID diid)
 	return (it != s_motion_states.end()) ? it->second.data : MotionSample{};
 }
 
+void SDLControllerProvider::recentre_motion(SDL_JoystickID diid)
+{
+	std::scoped_lock lock(s_mutex);
+	auto it = s_motion_states.find(diid);
+	if (it != s_motion_states.end())
+	{
+		it->second.handler.recentreYaw();
+		it->second.data = it->second.handler.getMotionSample();
+	}
+}
+
 void SDLControllerProvider::InitSDL()
 {
 	SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");

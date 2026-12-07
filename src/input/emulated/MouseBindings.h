@@ -37,6 +37,10 @@ namespace MouseBindings
 		kTurnLeft,
 		kTurnRight,
 		kTiltHold,
+
+		// motion: make the device's current heading straight ahead (not a mouse control; here so
+		// the GamePad's control ids stay in one place)
+		kMotionRecentre = 120,
 	};
 
 	// Wii Remote pointer (IR), like Dolphin's Point group

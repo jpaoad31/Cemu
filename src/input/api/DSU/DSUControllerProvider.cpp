@@ -240,6 +240,14 @@ MotionSample DSUControllerProvider::get_motion_sample(uint8_t index) const
 	return m_state[index].motion_sample;
 }
 
+void DSUControllerProvider::recentre_motion(uint8_t index)
+{
+	if (index >= kMaxClients)
+		return;
+	std::scoped_lock lock(m_mutex[index]);
+	m_motion_handler[index].recentreYaw();
+	m_state[index].motion_sample = m_motion_handler[index].getMotionSample();
+}
 
 void DSUControllerProvider::reader_thread()
 {

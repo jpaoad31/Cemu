@@ -213,6 +213,15 @@ public:
 		return sqrtf(ax * ax + ay * ay + az * az);
 	}
 
+	// fork: the orientation quaternion (w, x, y, z), handler body -> handler world
+	void getQuaternion(float q[4]) const
+	{
+		q[0] = m_q[0];
+		q[1] = m_q[1];
+		q[2] = m_q[2];
+		q[3] = m_q[3];
+	}
+
 	void getAccelerometer(float acc[3])
 	{
 		acc[0] = m_acc[0];

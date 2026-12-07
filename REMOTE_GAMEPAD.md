@@ -20,7 +20,8 @@ only; video (phase 2) and rumble/audio (phase 3) come later. Protocol: the app's
 
 Touch from the phone goes through `VPADController::update_touch` as real GamePad touch and takes
 priority over the mouse while the finger is down. Motion goes through the controller motion path
-(`has_motion`/`get_motion_sample`, Mahony fusion), the same one SDL and DSU controllers use.
+(`has_motion`/`get_motion_sample`) like SDL and DSU, but the orientation is the phone's own
+attitude, not Cemu's gyro integration (see "Motion: attitude, no drift" below).
 
 **Quick taps**: a press (button or touch-down) that started since the last game read is reported
 to that read as down even if already released (`RemoteGamePad::PressLatch`; touch keeps its
@@ -101,7 +102,10 @@ already-released press (`Remote GamePad trace: game read got latched press(es)`)
 | File | |
 |---|---|
 | `src/input/api/RemoteGamePad/RemoteGamePadProtocol.{h,cpp}` | packet parsing/building, motion axis conversion (no Cemu deps) |
-| `src/input/api/RemoteGamePad/RemoteGamePadProtocolTest.cpp` | standalone test (not in CMake) |
+| `src/input/api/RemoteGamePad/RemoteGamePadProtocolTest.cpp` | standalone test (not in CMake); `test_include/` stands in for `util/helpers/helpers.h` there |
+| `src/input/api/RemoteGamePad/RemoteGamePadMotion.h` | INPUT -> MotionSample: the phone's attitude with a heading reference, or gyro integration |
+| `src/input/motion/MotionAttitude.h`, `MotionHandler.h`, `Mahony.h` | attitude -> handler frame, recentre maths; `processAttitudeSample`, `recentreYaw` |
+| `VPADController.{h,cpp}`, `VPADInputPanel.cpp`, `Controller.h`, SDL/DSU controllers | the GamePad's "recentre" binding (Motion → Heading) |
 | `src/input/api/RemoteGamePad/RemoteGamePadTransport.h`, `...TransportUDP.cpp` | transport interface; UDP (dual-stack) + Bonjour (`_wiiugamepad._udp`) |
 | `src/input/api/RemoteGamePad/RemoteGamePadUdp.{h,cpp}` | IPv4 + IPv6 sockets, replies from the request's local address (no PCH) |
 | `src/input/api/RemoteGamePad/RemoteGamePadMedia.h` | media interface for the provider, renderer, camera and mic |
@@ -122,7 +126,8 @@ Add dialog), and retries every 2 s if the port is taken.
 
 Test without the phone:
 
-    clang++ -std=c++20 -Wall -I src src/input/api/RemoteGamePad/RemoteGamePadProtocolTest.cpp \
+    clang++ -std=c++20 -Wall -I src/input/api/RemoteGamePad/test_include -I src \
+      src/input/api/RemoteGamePad/RemoteGamePadProtocolTest.cpp \
       src/input/api/RemoteGamePad/RemoteGamePadProtocol.cpp src/input/api/RemoteGamePad/RemoteGamePadMediaCore.cpp \
       -o /tmp/rgtest && /tmp/rgtest
     ~/github/jpaoad31/wiiu-gamepad-remote/tools/send_test.py send --host 127.0.0.1 --port 26770
@@ -140,3 +145,42 @@ rad/s; accel in g with CoreMotion's sign, face up = z −1). `ToMotionHandlerFra
 exactly what the SDL path feeds `WiiUMotionHandler` for an SDL pad whose face is the GamePad's face:
 gyro `(gx, −gz, gy)`, accel `(ax, −az, ay)`. The test checks this against the SDL path's formulas.
 Not yet checked against a real GamePad's numbers in a game.
+
+## Motion: attitude, no drift (protocol 1.4)
+
+**The drift** (before): Cemu ignored the phone's attitude and integrated the gyro with its Mahony
+fusion. Gravity held the tilt, but nothing held the heading, and Mahony's own gyro-bias estimate
+(the running mean of every sample below 0.35 rad/s, never forgotten, plus a 0.015 rad/s dead zone)
+was fed CoreMotion's rate, which is already bias-corrected: the "bias" it learned was the player's
+slow movements, subtracted for the rest of the session, so the heading crept (the test: slow turns
+one way and quick turns back for 10 minutes leave Mahony 18° off). Duplicate samples (the phone sent
+its newest 100 Hz sample in every 120 Hz packet, timed by the send time) added jitter.
+
+**Now**: when a packet's orientation is valid, `RemoteGamePad::MotionTracker` (`RemoteGamePadMotion.h`)
+gives the GamePad the phone's attitude: `MotionAttitude::Anchor` turns it into the handler's frame
+(`q = Rx(180°)·Rz(−heading₀)·q_phone·Rx(−90°)`; lying face up, top edge away = identity `dir`; held
+upright = the captured "tilt up 90°" matrix), and `WiiUMotionHandler::processAttitudeSample` sets it
+as the orientation (VPAD `angle` from it with the usual winding count, `dir` from it), with the
+phone's bias-corrected gyro and gravity + user acceleration for `gyro`/`acc` and no Mahony bias.
+Nothing is integrated, so tilt can't drift; the heading moves only as much as the phone's own
+(CoreMotion's gyro-only or compass-assisted heading, the app's setting). Packets without an
+attitude (older apps that clear the flag; SDL/DSU always) keep the Mahony path, now timed by the
+motion sample timestamps (1.4) so a repeated sample isn't integrated twice.
+
+**Recentre** (heading only, tilt unchanged): the current heading becomes straight ahead on the first
+attitude from a phone, when the phone's recentre counter changes (its ⌖ button; every restart of its
+motion updates), and on the GamePad's **recentre** binding (Input settings → GamePad → Motion →
+Heading → "recentre"; unbound by default). The binding also recentres SDL/DSU pads
+(`WiiUMotionHandler::recentreYaw`) and resets the emulated tilt's turn. The status line says
+"Motion: the phone's attitude (heading: ...), recentred Nx" or "gyro integrated by Cemu".
+
+**The game's own calls**: the VPAD library has no reset/recentre export in Cemu besides
+`VPADSetGyroDirection`, `VPADSetGyroDirReviseBase/Param`, `VPADDisableGyroDirRevise` and the zero-drift
+mode, which Cemu stores but never applies (for any controller), so there is nothing to honour yet.
+
+Tests (`RemoteGamePadProtocolTest.cpp`, `test_motion_attitude`): face up = Mahony's start pose and
+identity `dir` for any phone heading; the attitude path matches Mahony fed the same true motion
+(max `dir` difference 0.002 over 8 s of turns); 10 minutes with a constant gyro bias: attitude path
+tilt and heading error 0.0000°, pure integration 92° off after 1 minute; the slow-turn case above;
+recentre by counter and binding (heading back to 0, tilt unchanged, agrees with the gyro path's
+`recentreYaw`); 1.4 round trip, 1.1 packets, NaN/zero quaternions.

@@ -28,6 +28,7 @@ public:
 	
 	bool has_motion() override { return true; }
 	MotionSample get_motion_sample() override;
+	void recentre_motion() override;
 
 	bool has_position() override;
 	glm::vec2 get_position() override;
